@@ -46,3 +46,8 @@ grep -q '^  name: almoxarifado-api$' <<<"$com_hpa" || falha "Deployment da API n
 if grep -q '^  replicas:' <<<"$com_hpa"; then falha "Deployment com réplicas fixas brigando com o HPA"; fi
 grep -q '^  replicas: 3$' <<<"$sem_hpa" || falha "réplicas fixas sem o HPA"
 ok "réplicas da API ficam com o HPA quando ele está ligado"
+
+# O pod da API roda com um UID que não existe na imagem do postgres: sem -U o pg_isready
+# do init container não sabe qual usuário usar e nunca tenta conectar (a API não sobe).
+grep -q 'pg_isready .*-U almox -d almox' <<<"$com_hpa" || falha "init container aguarda-banco sem -U/-d"
+ok "init container espera o banco com usuário e base explícitos"

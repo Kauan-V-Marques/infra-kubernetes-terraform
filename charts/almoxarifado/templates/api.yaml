@@ -37,12 +37,17 @@ spec:
           labelSelector:
             matchLabels:
               {{- include "almox.selector" (dict "ctx" . "component" "api") | nindent 14 }}
-      # Espera o PostgreSQL aceitar conexões antes de subir a API
+      # Espera o PostgreSQL aceitar conexões antes de subir a API.
+      # -U e -d explícitos: o pod roda com UID 1000, que não existe no /etc/passwd da imagem do
+      # postgres; sem eles o pg_isready não descobre o usuário e responde "no attempt" para sempre.
       initContainers:
         - name: aguarda-banco
           image: {{ include "almox.image" (dict "name" "postgres" "image" .Values.postgres.image) }}
           imagePullPolicy: {{ .Values.postgres.image.pullPolicy }}
-          command: ["sh", "-c", "until pg_isready -q -h {{ $fullname }}-postgres -p 5432; do sleep 2; done"]
+          command:
+            - sh
+            - -c
+            - until pg_isready -t 3 -h {{ $fullname }}-postgres -p 5432 -U {{ .Values.postgres.user }} -d {{ .Values.postgres.database }}; do sleep 2; done
           securityContext:
             {{- include "almox.containerSecurityContext" . | nindent 12 }}
           resources:
