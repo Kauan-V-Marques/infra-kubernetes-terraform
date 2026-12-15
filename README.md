@@ -146,6 +146,10 @@ kind/cluster.yaml         cluster de 3 nós com as portas 80/443 mapeadas
 scripts/                  ferramentas, cluster, imagens, validação e teste de fumaça
 ```
 
+## Licença
+
+[MIT](LICENSE)
+
 ---
 
 <details>
