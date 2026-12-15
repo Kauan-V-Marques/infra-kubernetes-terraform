@@ -38,8 +38,11 @@ deployment_api() {
   helm template almoxarifado "$CHART" "${VALORES[@]}" "$@" --show-only templates/api.yaml \
     | sed -n '/^kind: Deployment$/,/^---$/p'
 }
-deployment_api | grep -q '^  name: almoxarifado-api$' || falha "Deployment da API não encontrado no template"
-if deployment_api | grep -q '^  replicas:'; then falha "Deployment com réplicas fixas brigando com o HPA"; fi
-deployment_api --set api.autoscaling.enabled=false --set api.replicas=3 | grep -q '^  replicas: 3$' \
-  || falha "réplicas fixas sem o HPA"
+# Renderiza para uma variável antes do grep: com pipefail, o "grep -q" sai no
+# primeiro resultado e o sed recebe SIGPIPE (141), o que derrubaria o pipeline.
+com_hpa=$(deployment_api)
+sem_hpa=$(deployment_api --set api.autoscaling.enabled=false --set api.replicas=3)
+grep -q '^  name: almoxarifado-api$' <<<"$com_hpa" || falha "Deployment da API não encontrado no template"
+if grep -q '^  replicas:' <<<"$com_hpa"; then falha "Deployment com réplicas fixas brigando com o HPA"; fi
+grep -q '^  replicas: 3$' <<<"$sem_hpa" || falha "réplicas fixas sem o HPA"
 ok "réplicas da API ficam com o HPA quando ele está ligado"
