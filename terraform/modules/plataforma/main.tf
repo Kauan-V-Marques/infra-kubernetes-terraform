@@ -94,7 +94,8 @@ resource "helm_release" "traefik" {
         })
       }
     }
-    service = { type = var.node_ports == null ? "LoadBalancer" : "NodePort" }
+    # No chart atual do Traefik o tipo fica em service.spec.type (service.type é ignorado)
+    service = { spec = { type = var.node_ports == null ? "LoadBalancer" : "NodePort" } }
     ports = {
       web       = { nodePort = try(var.node_ports.http, null) }
       websecure = { nodePort = try(var.node_ports.https, null) }

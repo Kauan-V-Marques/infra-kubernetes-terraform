@@ -18,7 +18,7 @@ run "kind_usa_nodeport_fixo_e_certificado_proprio" {
   }
 
   assert {
-    condition     = yamldecode(helm_release.traefik.values[0]).service.type == "NodePort"
+    condition     = yamldecode(helm_release.traefik.values[0]).service.spec.type == "NodePort"
     error_message = "No kind o Traefik precisa de NodePort (o kind mapeia 80/443 para ele)"
   }
 
@@ -46,7 +46,7 @@ run "producao_usa_loadbalancer_e_certificado_externo" {
   }
 
   assert {
-    condition     = yamldecode(helm_release.traefik.values[0]).service.type == "LoadBalancer"
+    condition     = yamldecode(helm_release.traefik.values[0]).service.spec.type == "LoadBalancer"
     error_message = "Sem node_ports o Traefik deve usar um LoadBalancer"
   }
 
