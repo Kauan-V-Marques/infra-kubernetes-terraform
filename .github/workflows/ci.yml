@@ -18,7 +18,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
 
       - name: Ferramentas (versões fixas, SHA-256 conferido)
         run: scripts/instalar-ferramentas.sh helm kubeconform terraform trivy
@@ -46,10 +46,10 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 40
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
 
       - name: Código da aplicação
-        uses: actions/checkout@v5
+        uses: actions/checkout@v7
         with:
           repository: Kauan-V-Marques/almoxarifado-robotica
           path: app
