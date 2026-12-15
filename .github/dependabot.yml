@@ -1,0 +1,17 @@
+version: 2
+updates:
+  # Keep the GitHub Actions used by the CI up to date
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: monthly
+    commit-message:
+      prefix: ci
+
+  # Terraform providers (lock file in terraform/)
+  - package-ecosystem: terraform
+    directory: /terraform
+    schedule:
+      interval: monthly
+    commit-message:
+      prefix: build
