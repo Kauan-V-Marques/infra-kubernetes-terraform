@@ -42,7 +42,7 @@ spec:
         - name: aguarda-banco
           image: {{ include "almox.image" (dict "name" "postgres" "image" .Values.postgres.image) }}
           imagePullPolicy: {{ .Values.postgres.image.pullPolicy }}
-          command: ["sh", "-c", "until pg_isready -q -h {{ $fullname }}-postgres -p 5432; do sleep 2; done"]
+          command: ["sh", "-c", "until pg_isready -h {{ $fullname }}-postgres -p 5432; do sleep 2; done"]
           securityContext:
             {{- include "almox.containerSecurityContext" . | nindent 12 }}
           resources:

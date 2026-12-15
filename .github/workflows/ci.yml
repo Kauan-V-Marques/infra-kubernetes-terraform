@@ -98,6 +98,24 @@ jobs:
           kubectl -n almox logs -l app.kubernetes.io/instance=almoxarifado --all-containers --prefix --tail=100 || true
           kubectl -n gateway logs -l app.kubernetes.io/name=traefik --tail=100 || true
 
+      - name: DEBUG rede api -> postgres
+        if: failure()
+        run: |
+          set -x
+          kubectl -n almox get networkpolicy -o yaml || true
+          kubectl -n almox get endpointslices -o wide || true
+          for p in $(kubectl -n almox get pods -l app.kubernetes.io/component=api -o name); do
+            kubectl -n almox logs "$p" -c aguarda-banco --tail=5 || true
+            kubectl -n almox exec "$p" -c aguarda-banco -- sh -c 'cat /etc/resolv.conf; getent hosts almoxarifado-postgres; pg_isready -h almoxarifado-postgres -p 5432; pg_isready -h almoxarifado-postgres-0.almoxarifado-postgres -p 5432' || true
+          done
+          kubectl -n kube-system logs -l app=kindnet --tail=60 || true
+          kubectl -n almox delete networkpolicy --all
+          sleep 20
+          for p in $(kubectl -n almox get pods -l app.kubernetes.io/component=api -o name); do
+            kubectl -n almox exec "$p" -c aguarda-banco -- pg_isready -h almoxarifado-postgres -p 5432 || true
+          done
+          kubectl -n almox get pods -o wide
+
       - name: terraform destroy (o ciclo completo funciona)
         working-directory: terraform
         run: terraform destroy -auto-approve -input=false -var-file=kind.tfvars -var "versao=$TAG"
