@@ -88,12 +88,20 @@ kubectl -n "$NS" scale statefulset "$RELEASE-postgres" --replicas=0 > /dev/null
 kubectl -n "$NS" wait --for=delete "pod/$RELEASE-postgres-0" --timeout=180s > /dev/null 2>&1 || true
 kubectl -n "$NS" wait pods -l "$API_PODS" --for=condition=Ready=false --timeout=90s > /dev/null \
   && ok "sem o banco, todos os pods da API saem de Ready (/api/health/ready)" || falha "pods da API continuaram Ready sem o banco"
-status="$(c -o /dev/null -w '%{http_code}' --max-time 10 "https://$HOST/api/components" || true)"
-# Sem nenhum pod Ready o Service fica sem endpoints: o Gateway responde 502/503 na hora,
-# em vez de entregar a requisição para uma API que só devolveria 500
+# O Service fica sem endpoints prontos: o Kubernetes tira os pods da API do balanceamento
+prontos="$(kubectl -n "$NS" get endpointslices -l "kubernetes.io/service-name=$RELEASE-api" \
+  -o jsonpath='{range .items[*].endpoints[*]}{.conditions.ready}{"\n"}{end}' | grep -c '^true$' || true)"
+[ "$prontos" = 0 ] && ok "Service da API sem nenhum endpoint pronto" || falha "$prontos endpoint(s) da API ainda prontos"
+# E quem pergunta pela prontidão recebe 503 (do Gateway sem backend ou da própria API)
+status=000
+for _ in $(seq 15); do
+  status="$(c -o /dev/null -w '%{http_code}' --max-time 5 "https://$HOST/api/health/ready" || true)"
+  case "$status" in 502|503) break ;; esac
+  sleep 2
+done
 case "$status" in
-  502|503) ok "Gateway não encaminha para uma API sem banco (HTTP $status)" ;;
-  *) falha "esperava 502/503 com o banco fora, veio $status" ;;
+  502|503) ok "/api/health/ready responde $status com o banco fora" ;;
+  *) falha "esperava 502/503 em /api/health/ready com o banco fora, veio $status" ;;
 esac
 
 kubectl -n "$NS" scale statefulset "$RELEASE-postgres" --replicas=1 > /dev/null

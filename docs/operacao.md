@@ -7,7 +7,7 @@ Day-2 tasks for the almoxarifado deployment. Commands assume the defaults (`almo
 | Endpoint | Used by | Meaning |
 |---|---|---|
 | `/api/health` | startup and liveness probes | the Node.js process is up. It does **not** touch the database, so a database outage never restarts the API |
-| `/api/health/ready` | readiness probe | the API can run `select 1` on PostgreSQL. While it fails, the pod is removed from the Service endpoints and the Gateway stops sending it traffic |
+| `/api/health/ready` | readiness probe | the API can run `select 1` on PostgreSQL. While it fails, the pod is marked not ready and removed from the ready endpoints of the Service |
 
 So "API pods NotReady but not restarting" is the expected picture while the database is down, and they come back by themselves when it recovers:
 

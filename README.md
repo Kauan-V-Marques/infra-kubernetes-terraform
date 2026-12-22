@@ -124,7 +124,7 @@ flowchart LR
 | `helm test` | From inside the cluster: API and front respond, and a pod that is not the API **cannot** open the database |
 | Smoke test | HTTP→HTTPS redirect, SPA routing, security headers, login, `HttpOnly; Secure; SameSite=Strict` cookie, refresh, creating a record |
 | **Rollout under load** | Restarts every API and front pod while requests keep flowing: **zero failures** |
-| **Database outage** | Scales PostgreSQL to zero: every API pod turns **NotReady** (readiness checks the database), the Gateway stops forwarding to them, and **none restarts** (liveness only checks the process). With the database back, the API returns to the rotation on its own and the data survives on the volume |
+| **Database outage** | Scales PostgreSQL to zero: every API pod turns **NotReady** (readiness checks the database), the API Service is left with no ready endpoints, `/api/health/ready` answers 503, and **none restarts** (liveness only checks the process). With the database back, the API returns to the rotation on its own and the data survives on the volume |
 | **Backup and restore** | Runs the backup CronJob as a Job (`pg_dump` verified with `pg_restore --list`), restores the newest dump into a separate database with `scripts/restaurar-backup.sh` and finds the record created by the smoke test |
 | Quotas | The ResourceQuota is active, and a pod asking for 64 CPUs is refused by the API server |
 | Network isolation | A pod in another namespace tries to reach the API and the database directly: blocked |
@@ -143,7 +143,7 @@ flowchart LR
 | **NetworkPolicy** deny-all + exceptions | Only the Gateway reaches the front and the API, and only the API reaches the database |
 | `maxUnavailable: 0`, `preStop` and PDB | Rollouts replace one replica at a time. A pod leaves the rotation before getting SIGTERM, and a node drain never takes down every replica |
 | `startupProbe` separate from `livenessProbe` | Migrations run at API startup without Kubernetes thinking it hung |
-| **Readiness ≠ liveness** | Readiness uses `/api/health/ready` (runs `select 1`), liveness uses `/api/health` (process only). A database outage takes the API out of the Gateway rotation instead of serving 500s, and never triggers a restart storm that would not fix anything |
+| **Readiness ≠ liveness** | Readiness uses `/api/health/ready` (runs `select 1`), liveness uses `/api/health` (process only). A database outage takes the API pods out of the Service endpoints, and never triggers a restart storm that would not fix anything |
 | PDB with `unhealthyPodEvictionPolicy: AlwaysAllow` | During a database outage every API pod is NotReady; without this a PDB would block draining the node they sit on |
 | HPA **behaviour** tuned | Scale up within 30 s by the larger of +2 pods or +100%; scale down one pod per minute after a 5-minute window, so bursty traffic does not make it flap |
 | **Backups** on their own volume, created by Terraform | `pg_dump -Fc` written to a temporary file, verified with `pg_restore --list`, then renamed and rotated (last 7). The volume lives outside the Helm release and outside the database disk, and a restore is exercised in CI: an untested backup is not a backup |
