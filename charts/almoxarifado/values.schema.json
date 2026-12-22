@@ -9,7 +9,7 @@
       "additionalProperties": false,
       "required": ["repository", "tag"],
       "properties": {
-        "repository": { "type": "string", "minLength": 1 },
+        "repository": { "type": "string", "pattern": "^[^:@\\s]+(:[0-9]+/[^:@\\s]+)?$", "description": "Repository without tag or digest (the tag goes in image.tag)" },
         "tag": { "type": "string", "not": { "const": "latest" } },
         "pullPolicy": { "enum": ["Always", "IfNotPresent", "Never"] }
       }

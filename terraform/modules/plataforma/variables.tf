@@ -20,6 +20,15 @@ variable "node_ports" {
     https = number
   })
   default = null
+
+  # Kubernetes only allocates NodePorts in 30000-32767 (default service-node-port-range)
+  validation {
+    condition = var.node_ports == null ? true : (
+      alltrue([for port in values(var.node_ports) : port >= 30000 && port <= 32767 && floor(port) == port]) &&
+      var.node_ports.http != var.node_ports.https
+    )
+    error_message = "node_ports must be two different whole numbers in the NodePort range 30000-32767."
+  }
 }
 
 variable "metrics_server_inseguro" {

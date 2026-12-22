@@ -1,0 +1,13 @@
+# Files left out of the packaged chart (helm package / helm install from a .tgz)
+.DS_Store
+.git/
+.gitignore
+*.swp
+*.bak
+*.tmp
+*.orig
+*~
+.idea/
+.vscode/
+# helm-unittest suites: development only
+/tests/

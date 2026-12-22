@@ -1,0 +1,65 @@
+suite: Front (nginx Deployment, ConfigMap, Service and PDB)
+templates:
+  - templates/web.yaml
+  - templates/web-config.yaml
+release:
+  name: almoxarifado
+  namespace: almox
+set:
+  existingSecret: almoxarifado-segredos
+  api.image.tag: ci
+  web.image.tag: 3f9c2ab
+tests:
+  - it: uses the requested replicas and image tag
+    set:
+      web.replicas: 3
+    template: templates/web.yaml
+    documentSelector:
+      path: kind
+      value: Deployment
+    asserts:
+      - equal:
+          path: spec.replicas
+          value: 3
+      - equal:
+          path: spec.template.spec.containers[0].image
+          value: almoxarifado-web:3f9c2ab
+
+  - it: restarts the pods when the nginx config changes
+    template: templates/web.yaml
+    documentSelector:
+      path: kind
+      value: Deployment
+    asserts:
+      - matchRegex:
+          path: spec.template.metadata.annotations["checksum/nginx"]
+          pattern: ^[0-9a-f]{16}$
+
+  - it: runs nginx unprivileged with the config mounted read-only
+    template: templates/web.yaml
+    documentSelector:
+      path: kind
+      value: Deployment
+    asserts:
+      - equal:
+          path: spec.template.spec.securityContext.runAsUser
+          value: 101
+      - contains:
+          path: spec.template.spec.containers[0].volumeMounts
+          content:
+            name: config
+            mountPath: /etc/nginx/conf.d
+            readOnly: true
+
+  - it: listens on an unprivileged port with security headers
+    template: templates/web-config.yaml
+    asserts:
+      - matchRegex:
+          path: data["default.conf"]
+          pattern: listen 8080;
+      - matchRegex:
+          path: data["default.conf"]
+          pattern: X-Frame-Options DENY
+      - matchRegex:
+          path: data["default.conf"]
+          pattern: try_files \$uri /index.html;

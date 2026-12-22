@@ -10,7 +10,8 @@ metadata:
     app.kubernetes.io/component: teste
   annotations:
     helm.sh/hook: test
-    helm.sh/hook-delete-policy: before-hook-creation,hook-succeeded
+    # O pod fica até o próximo helm test para que "helm test --logs" consiga ler a saída
+    helm.sh/hook-delete-policy: before-hook-creation
 spec:
   restartPolicy: Never
   automountServiceAccountToken: false

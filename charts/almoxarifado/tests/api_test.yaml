@@ -1,0 +1,220 @@
+suite: API (Deployment, Service, PDB and HPA)
+templates:
+  - templates/api.yaml
+release:
+  name: almoxarifado
+  namespace: almox
+set:
+  existingSecret: almoxarifado-segredos
+  api.image.tag: ci
+  web.image.tag: ci
+tests:
+  - it: renders Deployment, Service, PDB and HPA by default
+    asserts:
+      - hasDocuments:
+          count: 4
+      - containsDocument:
+          kind: HorizontalPodAutoscaler
+          apiVersion: autoscaling/v2
+          name: almoxarifado-api
+          any: true
+
+  - it: leaves replicas to the HPA when autoscaling is enabled
+    documentSelector:
+      path: kind
+      value: Deployment
+    asserts:
+      - notExists:
+          path: spec.replicas
+
+  - it: pins replicas and drops the HPA when autoscaling is disabled
+    set:
+      api.autoscaling.enabled: false
+      api.replicas: 3
+    asserts:
+      - hasDocuments:
+          count: 3
+      - equal:
+          path: spec.replicas
+          value: 3
+        documentSelector:
+          path: kind
+          value: Deployment
+
+  - it: passes the replica range and CPU target to the HPA
+    set:
+      api.autoscaling.minReplicas: 3
+      api.autoscaling.maxReplicas: 9
+      api.autoscaling.targetCPUUtilization: 60
+    documentSelector:
+      path: kind
+      value: HorizontalPodAutoscaler
+    asserts:
+      - equal:
+          path: spec.minReplicas
+          value: 3
+      - equal:
+          path: spec.maxReplicas
+          value: 9
+      - equal:
+          path: spec.metrics[0].resource.target.averageUtilization
+          value: 60
+      - equal:
+          path: spec.scaleTargetRef.name
+          value: almoxarifado-api
+
+  - it: rolls out one pod at a time without dropping below the desired count
+    documentSelector:
+      path: kind
+      value: Deployment
+    asserts:
+      - equal:
+          path: spec.strategy.rollingUpdate
+          value:
+            maxUnavailable: 0
+            maxSurge: 1
+
+  - it: waits for the database with explicit user and database
+    documentSelector:
+      path: kind
+      value: Deployment
+    asserts:
+      - matchRegex:
+          path: spec.template.spec.initContainers[0].command[2]
+          pattern: pg_isready .*-h almoxarifado-postgres -p 5432 -U almox -d almox
+      - equal:
+          path: spec.template.spec.initContainers[0].image
+          value: postgres:18.6-alpine3.24
+
+  - it: reads secrets from the existing Secret and never inlines them
+    documentSelector:
+      path: kind
+      value: Deployment
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: DATABASE_URL
+            valueFrom:
+              secretKeyRef: { name: almoxarifado-segredos, key: DATABASE_URL }
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: JWT_SECRET
+            valueFrom:
+              secretKeyRef: { name: almoxarifado-segredos, key: JWT_SECRET }
+
+  - it: allows CORS only from the public hostname
+    set:
+      hostname: almox.exemplo.com.br
+    documentSelector:
+      path: kind
+      value: Deployment
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: CORS_ORIGIN
+            value: https://almox.exemplo.com.br
+
+  - it: runs under the restricted Pod Security Standard
+    documentSelector:
+      path: kind
+      value: Deployment
+    asserts:
+      - equal:
+          path: spec.template.spec.securityContext.runAsNonRoot
+          value: true
+      - equal:
+          path: spec.template.spec.securityContext.seccompProfile.type
+          value: RuntimeDefault
+      - equal:
+          path: spec.template.spec.automountServiceAccountToken
+          value: false
+      - equal:
+          path: spec.template.spec.containers[0].securityContext
+          value:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+      - equal:
+          path: spec.template.spec.initContainers[0].securityContext.allowPrivilegeEscalation
+          value: false
+
+  - it: separates startup from liveness so migrations can run
+    documentSelector:
+      path: kind
+      value: Deployment
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[0].startupProbe.httpGet.path
+          value: /api/health
+      - exists:
+          path: spec.template.spec.containers[0].livenessProbe
+      - equal:
+          path: spec.template.spec.containers[0].lifecycle.preStop.sleep.seconds
+          value: 10
+
+  - it: keeps at least one API pod during voluntary disruptions
+    documentSelector:
+      path: kind
+      value: PodDisruptionBudget
+    asserts:
+      - equal:
+          path: spec.minAvailable
+          value: 1
+
+  - it: refuses an image without a tag
+    set:
+      api.image.tag: ""
+    asserts:
+      - failedTemplate:
+          errorPattern: api.image.tag é obrigatório
+
+  - it: refuses the latest tag
+    set:
+      api.image.tag: latest
+    asserts:
+      - failedTemplate:
+          errorPattern: /api/image/tag
+
+  - it: refuses to install without the Secret
+    set:
+      existingSecret: ""
+    asserts:
+      - failedTemplate:
+          errorPattern: existingSecret é obrigatório
+
+  - it: refuses unknown keys in the values
+    set:
+      api.replicass: 3
+    asserts:
+      - failedTemplate:
+          errorPattern: replicass
+
+  - it: refuses an HPA whose maximum is below its minimum
+    set:
+      api.autoscaling.minReplicas: 5
+      api.autoscaling.maxReplicas: 2
+    asserts:
+      - failedTemplate:
+          errorPattern: maxReplicas must be >= api.autoscaling.minReplicas
+
+  - it: refuses a repository that already carries a tag
+    set:
+      api.image.repository: almoxarifado-api:v1
+    asserts:
+      - failedTemplate:
+          errorPattern: /api/image/repository
+
+  - it: accepts a registry with a port
+    set:
+      api.image.repository: localhost:5000/almoxarifado-api
+    documentSelector:
+      path: kind
+      value: Deployment
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[0].image
+          value: localhost:5000/almoxarifado-api:ci

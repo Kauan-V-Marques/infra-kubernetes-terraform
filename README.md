@@ -2,9 +2,9 @@
   <img src="https://capsule-render.vercel.app/api?type=waving&color=0:0D1117,50:1F6FEB,100:58A6FF&height=110&section=header" alt="" width="100%">
 </p>
 
-<h1 align="center">Infra do Almoxarifado: Kubernetes, Helm e Terraform</h1>
+<h1 align="center">Almoxarifado Infrastructure: Kubernetes, Helm and Terraform</h1>
 
-<p align="center"><b>Kubernetes · Helm · Terraform · Gateway API · testado em cluster real na CI</b></p>
+<p align="center"><b>Kubernetes · Helm · Terraform · Gateway API · tested on a real cluster in CI</b></p>
 
 <p align="center">
   <a href="https://github.com/Kauan-V-Marques/infra-kubernetes-terraform/actions/workflows/ci.yml"><img src="https://github.com/Kauan-V-Marques/infra-kubernetes-terraform/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
@@ -15,37 +15,51 @@
 </p>
 
 <p align="center">
-  <a href="#arquitetura">Arquitetura</a> ·
-  <a href="#o-que-a-ci-prova">O que a CI prova</a> ·
-  <a href="#decisões">Decisões</a> ·
-  <a href="#como-rodar-localmente">Como rodar localmente</a> ·
-  <a href="#estrutura">Estrutura</a>
+  <a href="#architecture">Architecture</a> ·
+  <a href="#what-the-ci-proves">What the CI proves</a> ·
+  <a href="#design-decisions">Design decisions</a> ·
+  <a href="#running-locally">Running locally</a> ·
+  <a href="#project-structure">Project structure</a>
 </p>
 
 ---
 
-Deploy do [almoxarifado-robotica](https://github.com/Kauan-V-Marques/almoxarifado-robotica) (React + API Fastify + PostgreSQL) num cluster Kubernetes. A **plataforma** (Gateway, TLS, métricas) e a **aplicação** (namespace, segredos, chart Helm) são provisionadas com **Terraform**.
+Deploys [almoxarifado-robotica](https://github.com/Kauan-V-Marques/almoxarifado-robotica) (a robotics team's parts inventory: React + Fastify API + PostgreSQL) to Kubernetes. **Terraform** provisions both the **platform** (Gateway, TLS, metrics) and the **application** (namespace, secrets, Helm chart).
 
-A cada push, o GitHub Actions sobe um **cluster de verdade com 3 nós (kind)**, faz o deploy completo e testa de fora, pelo HTTPS, como um usuário. Depois provoca falhas e confere que nada cai:
+On every push, GitHub Actions spins up a **real 3-node cluster (kind)**, runs the full deployment and tests it from the outside over HTTPS, like a user would. Then it breaks things on purpose and checks that nothing goes down:
 
-- troca todas as réplicas **sob carga**, sem perder uma requisição sequer;
-- mata o banco e confere que os dados continuam lá;
-- tenta acessar o que não devia.
+- replaces every replica **under load** without losing a single request;
+- kills the database and checks that the data is still there;
+- tries to reach what it should not.
 
-## Arquitetura
+> Resource names, Terraform variables and script names are in Portuguese (`almoxarifado` = stockroom, `plataforma` = platform, `versao` = version), matching the application.
+
+## Stack
+
+| Area | Tooling |
+| --- | --- |
+| Cluster | Kubernetes 1.34 on kind (1 control plane + 2 workers), Gateway API v1.6 CRDs |
+| Infrastructure as code | Terraform 1.16 (kubernetes, helm, random, tls providers), two modules |
+| Packaging | Helm 3 chart with `values.schema.json` and `helm test` |
+| Ingress | Traefik as the Gateway API implementation, HTTP → HTTPS redirect |
+| Testing | `terraform test` with mocked providers, helm-unittest, kubeconform, smoke tests on kind |
+| Security | Trivy (IaC and images), Pod Security "restricted", NetworkPolicies |
+| CI | GitHub Actions with pinned, checksum-verified tools |
+
+## Architecture
 
 ```mermaid
 flowchart LR
-    U[Navegador / curl] -->|":80 → 301"| GW
+    U[Browser / curl] -->|":80 → 301"| GW
     U -->|":443 TLS"| GW
-    subgraph cluster [cluster kind: 1 control plane + 2 workers]
+    subgraph cluster [kind cluster: 1 control plane + 2 workers]
         subgraph ns-gateway [namespace gateway]
             GW[Traefik<br/>Gateway API]
         end
         subgraph ns-almox [namespace almox · Pod Security restricted]
             R{{HTTPRoute}}
-            W[web nginx<br/>2 réplicas]
-            A[API Fastify<br/>2–5 réplicas · HPA]
+            W[web nginx<br/>2 replicas]
+            A[Fastify API<br/>2–5 replicas · HPA]
             P[(PostgreSQL 18<br/>StatefulSet + volume)]
         end
         MS[metrics-server]
@@ -57,120 +71,126 @@ flowchart LR
     MS -.CPU.-> A
 ```
 
-| Camada | Quem cria | O que tem |
+| Layer | Created by | Contents |
 |---|---|---|
-| Cluster | `scripts/criar-cluster.sh` | kind 3 nós (Kubernetes 1.34) + CRDs da Gateway API |
-| Plataforma | Terraform, [`modules/plataforma`](terraform/modules/plataforma) | Traefik como Gateway (HTTP + HTTPS), certificado TLS, metrics-server |
-| Aplicação | Terraform, [`modules/almoxarifado`](terraform/modules/almoxarifado) | Namespace restrito, senhas geradas, Secret e o release do chart |
+| Cluster | `scripts/criar-cluster.sh` | kind with 3 nodes (Kubernetes 1.34) + Gateway API CRDs |
+| Platform | Terraform, [`modules/plataforma`](terraform/modules/plataforma) | Traefik as the Gateway (HTTP + HTTPS), TLS certificate, metrics-server |
+| Application | Terraform, [`modules/almoxarifado`](terraform/modules/almoxarifado) | Restricted namespace, generated passwords, Secret and the chart release |
 | Manifests | Chart [`charts/almoxarifado`](charts/almoxarifado) | Deployments, StatefulSet, Services, HTTPRoutes, HPA, PDBs, NetworkPolicies, `helm test` |
 
-## O que a CI prova
+### Deployment pipeline
 
-**Validação (sem cluster):**
+```mermaid
+flowchart LR
+    subgraph validation [validation job · no cluster]
+        L[helm lint +<br/>kubeconform] --> UT[helm-unittest<br/>41 tests]
+        UT --> TF[terraform fmt,<br/>validate, test<br/>19 tests]
+        TF --> TV[Trivy<br/>IaC scan]
+    end
+    subgraph kind [kind job · real cluster]
+        C[create cluster +<br/>build images] --> AP[terraform apply]
+        AP --> HT[helm test]
+        HT --> SM[smoke test +<br/>chaos checks]
+        SM --> DR[plan: no drift]
+        DR --> DS[terraform destroy]
+    end
+    validation --> kind
+```
 
-| Etapa | O que confere |
+## What the CI proves
+
+**Validation (no cluster):**
+
+| Step | What it checks |
 |---|---|
-| `helm lint` + **kubeconform** | Manifests válidos contra o schema do Kubernetes 1.34, inclusive o HTTPRoute |
-| Casos recusados | O chart rejeita imagem sem tag, tag `latest`, deploy sem Secret, chave desconhecida nos values (`values.schema.json`)... |
-| `terraform test` | 10 testes com providers simulados: validação de variáveis, NodePort no kind × LoadBalancer em produção, Gateway fechado para namespaces sem permissão, senhas fora dos values do Helm |
-| **Trivy** | Configuração insegura nos manifests e no Terraform. A CI para em HIGH/CRITICAL |
+| `helm lint` + **kubeconform** | Manifests are valid against the Kubernetes 1.34 schema, including the HTTPRoute |
+| **helm-unittest** (41 tests) | Rendered fields per template: HPA vs fixed replicas, rollout strategy, `pg_isready` with explicit user/database, secrets only via `secretKeyRef`, restricted security contexts, routes and redirect, deny-all NetworkPolicies, PVC retention, `helm test` hook. Plus every input the chart must refuse: missing tag, `latest`, missing Secret, unknown keys, invalid database name or volume size, repository with a tag, HPA max below min |
+| `terraform test` (19 tests) | Mocked providers: variable validation (immutable tag, replicas, DNS hostname, image repository, volume size, NodePort range), NodePort on kind × LoadBalancer in production, Gateway closed to namespaces without permission, passwords kept out of the Helm values |
+| **Trivy** | Insecure configuration in the manifests and in Terraform. CI fails on HIGH/CRITICAL |
 
-**Deploy no kind:**
+**Deployment on kind:**
 
-| Etapa | O que confere |
+| Step | What it checks |
 |---|---|
-| `terraform apply` | Sobe a plataforma e a aplicação do zero e espera tudo ficar pronto |
-| `helm test` | De dentro do cluster: API e front respondem, e um pod que não é a API **não consegue** abrir o banco |
-| Teste de fumaça | Redirect HTTP→HTTPS, SPA, cabeçalhos de segurança, login, cookie `HttpOnly; Secure; SameSite=Strict`, refresh, cadastro |
-| **Rollout sob carga** | Reinicia todos os pods da API e do front com requisições sem parar: **zero falhas** |
-| **Banco reiniciando** | Apaga o pod do PostgreSQL: o StatefulSet recria, o dado continua no volume e **nenhum pod da API reinicia** |
-| Isolamento de rede | Pod em outro namespace tenta a API e o banco direto: bloqueado |
-| Autoscaling | O HPA lê a CPU da API pelo metrics-server |
-| Sem drift | `terraform plan` logo depois do apply não tem nada a mudar |
-| `terraform destroy` | O ciclo completo funciona |
+| `terraform apply` | Brings up the platform and the application from scratch and waits until everything is ready |
+| `helm test` | From inside the cluster: API and front respond, and a pod that is not the API **cannot** open the database |
+| Smoke test | HTTP→HTTPS redirect, SPA routing, security headers, login, `HttpOnly; Secure; SameSite=Strict` cookie, refresh, creating a record |
+| **Rollout under load** | Restarts every API and front pod while requests keep flowing: **zero failures** |
+| **Database restart** | Deletes the PostgreSQL pod: the StatefulSet recreates it, the data survives on the volume and **no API pod restarts** |
+| Network isolation | A pod in another namespace tries to reach the API and the database directly: blocked |
+| Autoscaling | The HPA reads the API's CPU through metrics-server |
+| No drift | `terraform plan` right after the apply has nothing to change |
+| `terraform destroy` | The full lifecycle works |
 
-## Decisões
+## Design decisions
 
-| Decisão | Por quê |
+| Decision | Why |
 |---|---|
-| **Gateway API** (HTTPRoute) em vez de Ingress | É o padrão atual do Kubernetes. O Gateway pertence à plataforma e as rotas, a cada aplicação. Só namespaces com o label de acesso podem usar o Gateway |
-| Front e API no **mesmo endereço** (`/` e `/api`) | O cookie de refresh continua same-site e não precisa de CORS no navegador |
-| Segredos gerados pelo **Terraform** num Secret | As senhas nunca passam pelo Git nem pelos values do Helm (que ficam visíveis no release). Um teste garante isso |
-| Pod Security **restricted** nos namespaces | Sem root, sem escalada de privilégio, `drop: ALL`, seccomp e sistema de arquivos **somente leitura** (o nginx e o PostgreSQL só escrevem em volumes `emptyDir`) |
-| **NetworkPolicy** "nega tudo" + exceções | Só o Gateway chega no front e na API, e só a API chega no banco |
-| `maxUnavailable: 0`, `preStop` e PDB | Rollout troca uma réplica por vez. O pod sai da rotação antes de receber o SIGTERM, e um dreno de nó nunca derruba todas as réplicas |
-| `startupProbe` separado do `livenessProbe` | As migrations rodam na subida da API sem o Kubernetes achar que ela travou |
-| HPA no lugar de `replicas` fixas | Se o Deployment fixasse réplicas, cada deploy desfaria a escala. O chart omite o campo quando o HPA está ligado (e a CI confere) |
-| Ferramentas com **SHA-256 conferido** | [`instalar-ferramentas.sh`](scripts/instalar-ferramentas.sh) baixa versões fixas e confere o checksum publicado. Nada de `curl \| sh` nem actions de terceiros com tag móvel |
-| Imagens com **tag imutável** | A tag é o commit da aplicação. `latest` é recusado pelo chart e pelo Terraform |
+| **Gateway API** (HTTPRoute) instead of Ingress | It is the current Kubernetes standard. The Gateway belongs to the platform and routes belong to each application. Only namespaces with the access label can attach routes |
+| Front and API on the **same host** (`/` and `/api`) | The refresh cookie stays same-site and the browser needs no CORS |
+| Secrets generated by **Terraform** into a Secret | Passwords never go through Git or the Helm values (which are visible in the release). A test enforces this |
+| Pod Security **restricted** on the namespaces | No root, no privilege escalation, `drop: ALL`, seccomp and a **read-only root filesystem** (nginx and PostgreSQL only write to `emptyDir` volumes) |
+| **NetworkPolicy** deny-all + exceptions | Only the Gateway reaches the front and the API, and only the API reaches the database |
+| `maxUnavailable: 0`, `preStop` and PDB | Rollouts replace one replica at a time. A pod leaves the rotation before getting SIGTERM, and a node drain never takes down every replica |
+| `startupProbe` separate from `livenessProbe` | Migrations run at API startup without Kubernetes thinking it hung |
+| HPA instead of fixed `replicas` | If the Deployment pinned replicas, every deploy would undo the scaling. The chart omits the field when the HPA is on (and a unit test checks it) |
+| Inputs validated **twice** | Terraform variable validations mirror the chart schema, so a typo fails at `plan` instead of halfway through an `apply` that already created the namespace and secrets |
+| Tools with **verified SHA-256** | [`instalar-ferramentas.sh`](scripts/instalar-ferramentas.sh) downloads pinned versions (including the helm-unittest plugin) and checks the published checksum. No `curl \| sh` and no third-party actions on moving tags |
+| **Immutable** image tags | The tag is the application commit. `latest` is refused by the chart and by Terraform |
 
-### Mudanças na aplicação que o Kubernetes exigiu
+### Application changes Kubernetes required
 
-O deploy com várias réplicas mostrou três problemas no [almoxarifado-robotica](https://github.com/Kauan-V-Marques/almoxarifado-robotica), corrigidos lá com testes:
+Running several replicas exposed three problems in [almoxarifado-robotica](https://github.com/Kauan-V-Marques/almoxarifado-robotica), fixed there with tests:
 
-1. **Migrations concorrentes:** duas réplicas subindo juntas tentavam criar as mesmas tabelas. Agora a preparação do banco roda sob um *advisory lock* do PostgreSQL.
-2. **Limite de login atrás do proxy:** todo mundo aparecia com o IP do Gateway. Com `TRUST_PROXY`, o limite vale por cliente (`X-Forwarded-For`).
-3. **Queda do banco derrubava a API:** uma conexão ociosa que caía emitia `error` sem tratador, e o Node encerrava o processo. O teste de "banco reiniciando" daqui é o que garante que isso não volta.
+1. **Concurrent migrations:** two replicas starting together tried to create the same tables. Database setup now runs under a PostgreSQL *advisory lock*.
+2. **Login rate limit behind the proxy:** every client showed up with the Gateway's IP. With `TRUST_PROXY`, the limit applies per client (`X-Forwarded-For`).
+3. **A database restart crashed the API:** an idle connection that dropped emitted `error` with no handler and Node exited. The "database restart" test here is what keeps it from coming back.
 
-## Como rodar localmente
+## Running locally
 
-Precisa de Docker, [kind](https://kind.sigs.k8s.io), kubectl, Helm e Terraform. Clone este repositório ao lado do `almoxarifado-robotica`:
+You need Docker, [kind](https://kind.sigs.k8s.io), kubectl, Helm and Terraform (`make ferramentas` installs pinned versions on Linux amd64). Clone this repository next to `almoxarifado-robotica`:
 
 ```bash
-make cluster     # kind com 3 nós + CRDs da Gateway API
-make imagens     # build das imagens a partir de ../almoxarifado-robotica e kind load
+make cluster     # kind with 3 nodes + Gateway API CRDs
+make imagens     # build the images from ../almoxarifado-robotica and kind load them
 make deploy      # terraform apply
-make teste       # helm test + teste de fumaça
+make teste       # helm test + smoke test
 ```
 
-Depois abra https://almox.localhost (o certificado é autoassinado) e entre com `capitao@almox.dev` / `robotica123`.
+Then open https://almox.localhost (self-signed certificate) and sign in with `capitao@almox.dev` / `robotica123` (demo data).
 
 ```bash
-make validar     # só a validação, sem cluster
-make destruir    # apaga o cluster
+make validar     # validation only, no cluster (lint, kubeconform, helm-unittest, terraform test)
+make destruir    # delete the cluster
 ```
 
-Para outro ambiente, só os valores mudam ([`producao.tfvars.example`](terraform/producao.tfvars.example)): imagens no registry, LoadBalancer em vez de NodePort, certificado do cert-manager e mais réplicas.
+For another environment only the values change ([`producao.tfvars.example`](terraform/producao.tfvars.example)): images in a registry, LoadBalancer instead of NodePort, a cert-manager certificate and more replicas.
 
-## Estrutura
+## Project structure
 
 ```text
-charts/almoxarifado/      chart Helm (templates, values.schema.json, helm test)
+charts/almoxarifado/      Helm chart (templates, values.schema.json, helm test)
+  tests/                  helm-unittest suites (excluded from the package by .helmignore)
 terraform/
-  main.tf                 junta os módulos
+  main.tf                 wires the modules together
   modules/plataforma/     Traefik (Gateway API), TLS, metrics-server
-  modules/almoxarifado/   namespace, segredos e release do chart
-  tests/                  terraform test (providers simulados)
-  kind.tfvars             ambiente local / CI
-kind/cluster.yaml         cluster de 3 nós com as portas 80/443 mapeadas
-scripts/                  ferramentas, cluster, imagens, validação e teste de fumaça
+  modules/almoxarifado/   namespace, secrets and the chart release
+  tests/                  terraform test (mocked providers)
+  kind.tfvars             local / CI environment
+kind/cluster.yaml         3-node cluster with ports 80/443 mapped
+scripts/                  tools, cluster, images, chart validation and smoke test
 ```
 
-## Licença
+## License
 
 [MIT](LICENSE)
 
 ---
 
-<details>
-<summary>English</summary>
-
-### Almoxarifado infrastructure: Kubernetes, Helm and Terraform
-
-Deploys the [almoxarifado-robotica](https://github.com/Kauan-V-Marques/almoxarifado-robotica) app (React, Fastify API, PostgreSQL) to Kubernetes. Terraform provisions the platform layer (Traefik as a **Gateway API** implementation, TLS, metrics-server) and the application layer (restricted namespace, generated secrets, Helm release).
-
-On every push, CI validates the chart (lint, kubeconform, negative cases via `values.schema.json`), runs `terraform test` with mocked providers and scans everything with Trivy. It then spins up a real 3-node **kind** cluster, applies the Terraform and tests from outside over HTTPS. The smoke test runs a **rolling restart under load with zero failed requests**, deletes the database pod and checks that the data persists and no API pod restarts, and confirms that NetworkPolicies block cross-namespace access. It also checks that the HPA reads metrics, that a plan after apply shows no drift, and that `terraform destroy` succeeds.
-
-Hardening: Pod Security "restricted", read-only root filesystems, NetworkPolicies, PDBs, `preStop` hooks, startup probes, immutable image tags, and checksum-verified tool downloads. Running with multiple replicas surfaced three bugs in the app (concurrent migrations, rate limiting behind a proxy, and the process crashing when the database dropped connections). All three were fixed upstream with tests.
-
-</details>
-
----
-
 <p align="center">
-  Feito por <a href="https://github.com/Kauan-V-Marques"><b>Kauan Victor Marques</b></a> ·
-  <a href="https://kauan-v-marques.github.io/curriculo/">Currículo</a> ·
-  <a href="https://github.com/Kauan-V-Marques?tab=repositories">Mais projetos</a>
+  Made by <a href="https://github.com/Kauan-V-Marques"><b>Kauan Victor Marques</b></a> ·
+  <a href="https://kauan-v-marques.github.io/curriculo/">Résumé</a> ·
+  <a href="https://github.com/Kauan-V-Marques?tab=repositories">More projects</a>
 </p>
 
 <p align="center">

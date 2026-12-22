@@ -18,7 +18,7 @@ run "kind_usa_nodeport_fixo_e_certificado_proprio" {
   }
 
   assert {
-    condition     = yamldecode(helm_release.traefik.values[0]).service.type == "NodePort"
+    condition     = yamldecode(helm_release.traefik.values[0]).service.spec.type == "NodePort"
     error_message = "No kind o Traefik precisa de NodePort (o kind mapeia 80/443 para ele)"
   }
 
@@ -46,7 +46,7 @@ run "producao_usa_loadbalancer_e_certificado_externo" {
   }
 
   assert {
-    condition     = yamldecode(helm_release.traefik.values[0]).service.type == "LoadBalancer"
+    condition     = yamldecode(helm_release.traefik.values[0]).service.spec.type == "LoadBalancer"
     error_message = "Sem node_ports o Traefik deve usar um LoadBalancer"
   }
 
@@ -80,4 +80,36 @@ run "gateway_so_aceita_rotas_de_namespaces_liberados" {
     condition     = kubernetes_namespace_v1.gateway.metadata[0].labels["pod-security.kubernetes.io/enforce"] == "restricted"
     error_message = "O namespace do Gateway deve aplicar o Pod Security Standard restricted"
   }
+}
+
+run "node_port_outside_the_kubernetes_range_is_rejected" {
+  command = plan
+
+  module {
+    source = "./modules/plataforma"
+  }
+
+  variables {
+    hostnames        = ["almox.localhost"]
+    tls_autoassinado = true
+    node_ports       = { http = 80, https = 443 }
+  }
+
+  expect_failures = [var.node_ports]
+}
+
+run "same_node_port_for_http_and_https_is_rejected" {
+  command = plan
+
+  module {
+    source = "./modules/plataforma"
+  }
+
+  variables {
+    hostnames        = ["almox.localhost"]
+    tls_autoassinado = true
+    node_ports       = { http = 30443, https = 30443 }
+  }
+
+  expect_failures = [var.node_ports]
 }
