@@ -1,12 +1,18 @@
-# Atalhos para rodar tudo localmente (precisa de Docker, kind, kubectl, helm e terraform)
+# Shortcuts to run everything locally (needs Docker, kind, kubectl, helm and terraform)
 APP ?= ../almoxarifado-robotica
 TAG ?= $(shell git -C $(APP) rev-parse --short=12 HEAD)
 TF  := terraform -chdir=terraform
 
-.PHONY: tudo validar cluster imagens deploy teste destruir
+.PHONY: tudo ferramentas validar cluster imagens deploy teste destruir
 
 tudo: cluster imagens deploy teste
 
+# Pinned, checksum-verified tools in ~/.local/bin (Linux amd64)
+ferramentas:
+	scripts/instalar-ferramentas.sh
+
+# Everything the CI checks without a cluster: helm lint, kubeconform, helm-unittest,
+# terraform fmt/validate/test
 validar:
 	scripts/validar-chart.sh
 	$(TF) fmt -check -recursive

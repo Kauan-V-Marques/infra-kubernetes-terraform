@@ -1,0 +1,103 @@
+suite: PostgreSQL (StatefulSet and headless Service)
+templates:
+  - templates/postgres.yaml
+release:
+  name: almoxarifado
+  namespace: almox
+set:
+  existingSecret: almoxarifado-segredos
+  api.image.tag: ci
+  web.image.tag: ci
+tests:
+  - it: keeps the data when the release is deleted or scaled down
+    documentSelector:
+      path: kind
+      value: StatefulSet
+    asserts:
+      - equal:
+          path: spec.persistentVolumeClaimRetentionPolicy
+          value:
+            whenDeleted: Retain
+            whenScaled: Retain
+      - equal:
+          path: spec.volumeClaimTemplates[0].spec.resources.requests.storage
+          value: 1Gi
+
+  - it: uses the cluster default StorageClass unless one is given
+    documentSelector:
+      path: kind
+      value: StatefulSet
+    asserts:
+      - notExists:
+          path: spec.volumeClaimTemplates[0].spec.storageClassName
+
+  - it: uses the given StorageClass and size
+    set:
+      postgres.storage.storageClass: ssd
+      postgres.storage.size: 20Gi
+    documentSelector:
+      path: kind
+      value: StatefulSet
+    asserts:
+      - equal:
+          path: spec.volumeClaimTemplates[0].spec.storageClassName
+          value: ssd
+      - equal:
+          path: spec.volumeClaimTemplates[0].spec.resources.requests.storage
+          value: 20Gi
+
+  - it: probes the database with its own user and database name
+    set:
+      postgres.user: estoque
+      postgres.database: estoque_db
+    documentSelector:
+      path: kind
+      value: StatefulSet
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[0].readinessProbe.exec.command
+          value: ["pg_isready", "-q", "-h", "127.0.0.1", "-U", "estoque", "-d", "estoque_db"]
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: POSTGRES_PASSWORD
+            valueFrom:
+              secretKeyRef: { name: almoxarifado-segredos, key: POSTGRES_PASSWORD }
+
+  - it: runs as the postgres user with a read-only root filesystem
+    documentSelector:
+      path: kind
+      value: StatefulSet
+    asserts:
+      - equal:
+          path: spec.template.spec.securityContext.runAsUser
+          value: 70
+      - equal:
+          path: spec.template.spec.containers[0].securityContext.readOnlyRootFilesystem
+          value: true
+
+  - it: exposes the database through a headless Service
+    documentSelector:
+      path: kind
+      value: Service
+    asserts:
+      - equal:
+          path: spec.clusterIP
+          value: None
+      - equal:
+          path: metadata.name
+          value: almoxarifado-postgres
+
+  - it: refuses an invalid database name
+    set:
+      postgres.database: almox-prod
+    asserts:
+      - failedTemplate:
+          errorPattern: /postgres/database
+
+  - it: refuses an invalid volume size
+    set:
+      postgres.storage.size: 1GB
+    asserts:
+      - failedTemplate:
+          errorPattern: /postgres/storage/size

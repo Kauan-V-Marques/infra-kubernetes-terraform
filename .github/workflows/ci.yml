@@ -21,9 +21,9 @@ jobs:
       - uses: actions/checkout@v5
 
       - name: Ferramentas (versões fixas, SHA-256 conferido)
-        run: scripts/instalar-ferramentas.sh helm kubeconform terraform trivy
+        run: scripts/instalar-ferramentas.sh helm helm-unittest kubeconform terraform trivy
 
-      - name: Chart Helm (lint, kubeconform e casos que precisam ser recusados)
+      - name: Helm chart (lint, kubeconform and helm-unittest)
         run: scripts/validar-chart.sh
 
       - name: Terraform (formatação, validação e testes com providers simulados)
@@ -37,8 +37,11 @@ jobs:
       - name: Segurança dos manifests e do Terraform (Trivy)
         run: |
           # Relatório completo, e a CI só para em HIGH/CRITICAL
-          trivy config --quiet render/ terraform/
-          trivy config --quiet --severity HIGH,CRITICAL --exit-code 1 render/ terraform/
+          # (trivy config aceita um diretório por vez)
+          for dir in render terraform; do
+            trivy config --quiet "$dir"
+            trivy config --quiet --severity HIGH,CRITICAL --exit-code 1 "$dir"
+          done
 
   kind:
     name: deploy num cluster de verdade (kind)

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Valida o chart sem cluster: lint, schema do Kubernetes (kubeconform) e
-# casos que o chart precisa recusar. Deixa os manifests em render/ para o Trivy.
+# testes unitários dos templates (helm-unittest). Deixa os manifests em render/ para o Trivy.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -22,24 +22,12 @@ kubeconform -strict -summary -kubernetes-version "$VERSAO_K8S" \
   render/almoxarifado.yaml
 ok "manifests válidos para o Kubernetes $VERSAO_K8S"
 
-recusa() {
-  local descricao="$1"; shift
-  if helm template almoxarifado "$CHART" "$@" > /dev/null 2>&1; then falha "aceitou: $descricao"; fi
-  ok "recusa $descricao"
-}
-recusa "imagem sem tag" --set existingSecret=s
-recusa "tag latest" "${VALORES[@]}" --set api.image.tag=latest
-recusa "instalação sem o Secret" --set api.image.tag=ci --set web.image.tag=ci
-recusa "chave desconhecida nos values" "${VALORES[@]}" --set api.replicass=3
-recusa "nome de banco inválido" "${VALORES[@]}" --set postgres.database=almox-prod
+# The helm test Pod lives in templates/tests/: make sure .helmignore never drops it
+grep -q '^kind: Pod$' render/almoxarifado.yaml || falha "helm test Pod missing from the rendered chart"
+ok "helm test Pod is part of the chart"
 
-# Com o HPA ligado o Deployment não fixa réplicas (senão cada deploy desfaria a escala)
-deployment_api() {
-  helm template almoxarifado "$CHART" "${VALORES[@]}" "$@" --show-only templates/api.yaml \
-    | sed -n '/^kind: Deployment$/,/^---$/p'
-}
-deployment_api | grep -q '^  name: almoxarifado-api$' || falha "Deployment da API não encontrado no template"
-if deployment_api | grep -q '^  replicas:'; then falha "Deployment com réplicas fixas brigando com o HPA"; fi
-deployment_api --set api.autoscaling.enabled=false --set api.replicas=3 | grep -q '^  replicas: 3$' \
-  || falha "réplicas fixas sem o HPA"
-ok "réplicas da API ficam com o HPA quando ele está ligado"
+# Unit tests of the templates (charts/almoxarifado/tests): rendered fields, security
+# context, HPA x fixed replicas, NetworkPolicies, routes and every input the chart must refuse
+# (no tag, "latest", no Secret, unknown keys, invalid names and sizes, HPA max < min...)
+helm unittest --strict "$CHART"
+ok "helm unittest"
