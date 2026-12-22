@@ -136,6 +136,9 @@ spec:
       {{- include "almox.selector" (dict "ctx" . "component" "api") | nindent 6 }}
 {{- with .Values.api.autoscaling }}
 {{- if .enabled }}
+{{- if lt (int .maxReplicas) (int .minReplicas) }}
+{{- fail "api.autoscaling.maxReplicas must be >= api.autoscaling.minReplicas" }}
+{{- end }}
 ---
 apiVersion: autoscaling/v2
 kind: HorizontalPodAutoscaler

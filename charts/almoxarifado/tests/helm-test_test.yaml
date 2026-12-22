@@ -1,0 +1,36 @@
+suite: helm test pod
+templates:
+  - templates/tests/conexoes.yaml
+release:
+  name: almoxarifado
+  namespace: almox
+set:
+  existingSecret: almoxarifado-segredos
+  api.image.tag: ci
+  web.image.tag: ci
+tests:
+  - it: is a test hook kept until the next run so --logs can read it
+    asserts:
+      - isKind:
+          of: Pod
+      - equal:
+          path: metadata.annotations["helm.sh/hook"]
+          value: test
+      - equal:
+          path: metadata.annotations["helm.sh/hook-delete-policy"]
+          value: before-hook-creation
+
+  - it: carries the label the NetworkPolicies allow for test traffic
+    asserts:
+      - equal:
+          path: metadata.labels["app.kubernetes.io/component"]
+          value: teste
+
+  - it: checks the API, the front and that the database is blocked
+    asserts:
+      - matchRegex:
+          path: spec.containers[0].command[2]
+          pattern: http://almoxarifado-api:3333/api/health
+      - matchRegex:
+          path: spec.containers[0].command[2]
+          pattern: http://almoxarifado-postgres:5432/

@@ -21,9 +21,9 @@ jobs:
       - uses: actions/checkout@v5
 
       - name: Ferramentas (versões fixas, SHA-256 conferido)
-        run: scripts/instalar-ferramentas.sh helm kubeconform terraform trivy
+        run: scripts/instalar-ferramentas.sh helm helm-unittest kubeconform terraform trivy
 
-      - name: Chart Helm (lint, kubeconform e casos que precisam ser recusados)
+      - name: Helm chart (lint, kubeconform and helm-unittest)
         run: scripts/validar-chart.sh
 
       - name: Terraform (formatação, validação e testes com providers simulados)

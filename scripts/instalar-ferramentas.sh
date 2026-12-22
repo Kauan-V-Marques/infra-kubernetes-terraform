@@ -11,6 +11,7 @@ KIND=v0.33.0
 KUBECTL=v1.34.11
 KUBECONFORM=v0.8.0
 TRIVY=0.75.0
+HELM_UNITTEST=v1.3.0
 
 DESTINO="${DESTINO:-$HOME/.local/bin}"
 mkdir -p "$DESTINO"
@@ -52,6 +53,18 @@ instalar() {
       baixar "https://github.com/aquasecurity/trivy/releases/download/v${TRIVY}/trivy_${TRIVY}_checksums.txt"
       grep "_Linux-64bit.tar.gz" "trivy_${TRIVY}_checksums.txt" | sha256sum -c
       tar -xzf "trivy_${TRIVY}_Linux-64bit.tar.gz" -C "$DESTINO" trivy ;;
+    helm-unittest)
+      # Helm plugin: same checksum verification instead of "helm plugin install" running a remote script
+      local helm_bin="helm"
+      [ -x "$DESTINO/helm" ] && helm_bin="$DESTINO/helm"
+      local arquivo="helm-unittest-linux-amd64-${HELM_UNITTEST#v}.tgz"
+      baixar "https://github.com/helm-unittest/helm-unittest/releases/download/${HELM_UNITTEST}/${arquivo}"
+      baixar "https://github.com/helm-unittest/helm-unittest/releases/download/${HELM_UNITTEST}/helm-unittest-checksum.sha"
+      echo "$(grep "/${arquivo}\$" helm-unittest-checksum.sha | cut -d' ' -f1)  ${arquivo}" | sha256sum -c
+      local plugins
+      plugins="$("$helm_bin" env HELM_PLUGINS)/helm-unittest"
+      rm -rf "$plugins" && mkdir -p "$plugins"
+      tar -xzf "$arquivo" -C "$plugins" ;;
     *)
       echo "Ferramenta desconhecida: $1" >&2
       exit 1 ;;
@@ -59,7 +72,7 @@ instalar() {
 }
 
 ferramentas=("$@")
-[ ${#ferramentas[@]} -eq 0 ] && ferramentas=(terraform helm kind kubectl kubeconform trivy)
+[ ${#ferramentas[@]} -eq 0 ] && ferramentas=(terraform helm helm-unittest kind kubectl kubeconform trivy)
 for ferramenta in "${ferramentas[@]}"; do instalar "$ferramenta"; done
 
 if [ -n "${GITHUB_PATH:-}" ]; then echo "$DESTINO" >> "$GITHUB_PATH"; fi

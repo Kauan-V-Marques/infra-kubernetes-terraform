@@ -81,3 +81,35 @@ run "gateway_so_aceita_rotas_de_namespaces_liberados" {
     error_message = "O namespace do Gateway deve aplicar o Pod Security Standard restricted"
   }
 }
+
+run "node_port_outside_the_kubernetes_range_is_rejected" {
+  command = plan
+
+  module {
+    source = "./modules/plataforma"
+  }
+
+  variables {
+    hostnames        = ["almox.localhost"]
+    tls_autoassinado = true
+    node_ports       = { http = 80, https = 443 }
+  }
+
+  expect_failures = [var.node_ports]
+}
+
+run "same_node_port_for_http_and_https_is_rejected" {
+  command = plan
+
+  module {
+    source = "./modules/plataforma"
+  }
+
+  variables {
+    hostnames        = ["almox.localhost"]
+    tls_autoassinado = true
+    node_ports       = { http = 30443, https = 30443 }
+  }
+
+  expect_failures = [var.node_ports]
+}

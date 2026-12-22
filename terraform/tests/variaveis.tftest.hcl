@@ -55,3 +55,71 @@ run "maximo_menor_que_minimo_e_recusado" {
 
   expect_failures = [var.replicas]
 }
+
+run "hostname_with_scheme_or_uppercase_is_rejected" {
+  command = plan
+
+  variables {
+    hostname = "https://Almox.teste"
+  }
+
+  expect_failures = [var.hostname]
+}
+
+run "hostname_with_underscore_is_rejected" {
+  command = plan
+
+  variables {
+    hostname = "almox_prod.teste"
+  }
+
+  expect_failures = [var.hostname]
+}
+
+run "empty_kube_context_is_rejected" {
+  command = plan
+
+  variables {
+    kube_context = " "
+  }
+
+  expect_failures = [var.kube_context]
+}
+
+run "image_repository_with_tag_is_rejected" {
+  command = plan
+
+  variables {
+    imagens = { api = "almoxarifado-api:v1", web = "almoxarifado-web" }
+  }
+
+  expect_failures = [var.imagens]
+}
+
+run "registry_with_port_is_accepted" {
+  command = plan
+
+  variables {
+    imagens = { api = "localhost:5000/almoxarifado-api", web = "ghcr.io/org/almoxarifado-web" }
+  }
+}
+
+run "front_without_replicas_is_rejected" {
+  command = plan
+
+  variables {
+    replicas = { api_min = 2, api_max = 5, web = 0 }
+  }
+
+  expect_failures = [var.replicas]
+}
+
+run "database_size_with_wrong_unit_is_rejected" {
+  command = plan
+
+  variables {
+    tamanho_banco = "10GB"
+  }
+
+  expect_failures = [var.tamanho_banco]
+}

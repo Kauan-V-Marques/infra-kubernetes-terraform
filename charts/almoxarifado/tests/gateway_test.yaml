@@ -1,0 +1,116 @@
+suite: Gateway API routes and NetworkPolicies
+templates:
+  - templates/httproute.yaml
+  - templates/networkpolicy.yaml
+release:
+  name: almoxarifado
+  namespace: almox
+set:
+  existingSecret: almoxarifado-segredos
+  api.image.tag: ci
+  web.image.tag: ci
+tests:
+  - it: sends /api to the API and everything else to the front on the HTTPS listener
+    template: templates/httproute.yaml
+    documentSelector:
+      path: metadata.name
+      value: almoxarifado
+    asserts:
+      - equal:
+          path: spec.parentRefs[0]
+          value: { name: publico, namespace: gateway, sectionName: websecure }
+      - equal:
+          path: spec.rules[0]
+          value:
+            matches: [{ path: { type: PathPrefix, value: /api } }]
+            backendRefs: [{ name: almoxarifado-api, port: 3333 }]
+      - equal:
+          path: spec.rules[1].backendRefs[0]
+          value: { name: almoxarifado-web, port: 80 }
+      - equal:
+          path: spec.hostnames
+          value: ["almox.localhost"]
+
+  - it: redirects plain HTTP to HTTPS with a 301
+    template: templates/httproute.yaml
+    documentSelector:
+      path: metadata.name
+      value: almoxarifado-redireciona-https
+    asserts:
+      - equal:
+          path: spec.parentRefs[0].sectionName
+          value: web
+      - equal:
+          path: spec.rules[0].filters[0].requestRedirect
+          value: { scheme: https, statusCode: 301 }
+
+  - it: can skip the redirect route
+    template: templates/httproute.yaml
+    set:
+      gateway.redirectHttp: false
+    asserts:
+      - hasDocuments:
+          count: 1
+
+  - it: renders no routes when the Gateway is disabled
+    template: templates/httproute.yaml
+    set:
+      gateway.enabled: false
+    asserts:
+      - hasDocuments:
+          count: 0
+
+  - it: denies all ingress by default and opens only what is needed
+    template: templates/networkpolicy.yaml
+    asserts:
+      - hasDocuments:
+          count: 4
+      - equal:
+          path: spec.podSelector.matchLabels
+          value: { app.kubernetes.io/instance: almoxarifado }
+        documentSelector:
+          path: metadata.name
+          value: almoxarifado-nega-tudo
+      - notExists:
+          path: spec.ingress
+        documentSelector:
+          path: metadata.name
+          value: almoxarifado-nega-tudo
+
+  - it: lets only the API reach the database
+    template: templates/networkpolicy.yaml
+    documentSelector:
+      path: metadata.name
+      value: almoxarifado-postgres
+    asserts:
+      - equal:
+          path: spec.ingress[0].from
+          value:
+            - podSelector:
+                matchLabels:
+                  app.kubernetes.io/name: almoxarifado
+                  app.kubernetes.io/instance: almoxarifado
+                  app.kubernetes.io/component: api
+
+  - it: lets only the Gateway namespace and the helm test pod reach the API
+    template: templates/networkpolicy.yaml
+    set:
+      networkPolicy.gatewayNamespace: borda
+    documentSelector:
+      path: metadata.name
+      value: almoxarifado-api
+    asserts:
+      - equal:
+          path: spec.ingress[0].from[0].namespaceSelector.matchLabels
+          value: { kubernetes.io/metadata.name: borda }
+      - equal:
+          path: spec.ingress[0].from[1].podSelector.matchLabels["app.kubernetes.io/component"]
+          value: teste
+
+  - it: renders no policies when disabled
+    template: templates/networkpolicy.yaml
+    set:
+      networkPolicy.enabled: false
+    asserts:
+      - hasDocuments:
+          count: 0
