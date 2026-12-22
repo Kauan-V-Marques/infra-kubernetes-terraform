@@ -60,3 +60,33 @@ variable "label_acesso" {
   description = "Label que libera o namespace no Gateway"
   type        = map(string)
 }
+
+variable "backup" {
+  description = "Backup diário do PostgreSQL (pg_dump) num volume próprio"
+  type = object({
+    ativo   = bool
+    horario = string
+    fuso    = string
+    manter  = number
+    tamanho = string
+  })
+}
+
+variable "cota" {
+  description = "ResourceQuota do namespace (teto de CPU, memória, pods e armazenamento)"
+  type = object({
+    cpu_requests     = string
+    memoria_requests = string
+    cpu_limits       = string
+    memoria_limits   = string
+    pods             = number
+    volumes          = number
+    armazenamento    = string
+  })
+}
+
+variable "monitoramento" {
+  description = "Cria a PrometheusRule e o painel do Grafana (precisa do Prometheus Operator)"
+  type        = bool
+  default     = false
+}

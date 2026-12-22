@@ -123,3 +123,75 @@ run "database_size_with_wrong_unit_is_rejected" {
 
   expect_failures = [var.tamanho_banco]
 }
+
+run "invalid_backup_schedule_is_rejected" {
+  command = plan
+
+  variables {
+    backup = { horario = "todo dia" }
+  }
+
+  expect_failures = [var.backup]
+}
+
+run "backup_retention_of_zero_is_rejected" {
+  command = plan
+
+  variables {
+    backup = { manter = 0 }
+  }
+
+  expect_failures = [var.backup]
+}
+
+run "quota_too_small_for_the_hpa_is_rejected" {
+  command = plan
+
+  variables {
+    replicas = { api_min = 2, api_max = 20, web = 2 }
+  }
+
+  expect_failures = [var.cota]
+}
+
+run "quota_with_invalid_quantity_is_rejected" {
+  command = plan
+
+  variables {
+    cota = { memoria_limits = "6GB" }
+  }
+
+  expect_failures = [var.cota]
+}
+
+run "monitoring_without_pinned_version_is_rejected" {
+  command = plan
+
+  variables {
+    monitoramento = { instalar = true }
+  }
+
+  expect_failures = [var.monitoramento]
+}
+
+run "monitoring_is_off_by_default" {
+  command = plan
+
+  assert {
+    condition     = length(module.monitoramento) == 0
+    error_message = "The monitoring stack is opt-in"
+  }
+}
+
+run "monitoring_installs_the_stack_and_wires_alerts" {
+  command = plan
+
+  variables {
+    monitoramento = { instalar = true, versao_chart = "75.15.1" }
+  }
+
+  assert {
+    condition     = length(module.monitoramento) == 1
+    error_message = "monitoramento.instalar must install the stack"
+  }
+}

@@ -73,7 +73,7 @@ resource "helm_release" "traefik" {
   timeout     = 300
   max_history = 5
 
-  values = [yamlencode({
+  values = [yamlencode(merge({
     providers = {
       kubernetesGateway = { enabled = true }
       kubernetesIngress = { enabled = false }
@@ -104,7 +104,12 @@ resource "helm_release" "traefik" {
       requests = { cpu = "50m", memory = "64Mi" }
       limits   = { cpu = "500m", memory = "256Mi" }
     }
-  })]
+    },
+    # Métricas Prometheus do Traefik (requisições, códigos e latência por serviço): é delas
+    # que saem os alertas de erro e latência da aplicação. Só com o Prometheus Operator.
+    var.service_monitor ? {
+      metrics = { prometheus = { serviceMonitor = { enabled = true } } }
+  } : {}))]
 
   depends_on = [kubernetes_secret_v1.tls]
 }

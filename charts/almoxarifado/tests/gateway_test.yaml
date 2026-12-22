@@ -92,6 +92,22 @@ tests:
                   app.kubernetes.io/instance: almoxarifado
                   app.kubernetes.io/component: api
 
+  - it: also lets the backup job reach the database when backups are on
+    template: templates/networkpolicy.yaml
+    set:
+      backup.enabled: true
+      backup.existingClaim: almoxarifado-backups
+    documentSelector:
+      path: metadata.name
+      value: almoxarifado-postgres
+    asserts:
+      - lengthEqual:
+          path: spec.ingress[0].from
+          count: 2
+      - equal:
+          path: spec.ingress[0].from[1].podSelector.matchLabels["app.kubernetes.io/component"]
+          value: backup
+
   - it: lets only the Gateway namespace and the helm test pod reach the API
     template: templates/networkpolicy.yaml
     set:

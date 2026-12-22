@@ -26,7 +26,7 @@ spec:
         # Mudou a configuração do nginx: o Deployment recria os pods sozinho
         checksum/nginx: {{ include (print $.Template.BasePath "/web-config.yaml") . | sha256sum | trunc 16 }}
     spec:
-      automountServiceAccountToken: false
+      {{- include "almox.podDefaults" . | nindent 6 }}
       securityContext:
         # 101 = usuário nginx da imagem oficial
         {{- include "almox.podSecurityContext" 101 | nindent 8 }}
@@ -107,6 +107,9 @@ metadata:
     app.kubernetes.io/component: web
 spec:
   minAvailable: 1
+  # Pods that are not Ready (e.g. the API while the database is down) may still be evicted,
+  # so a node drain is never blocked by pods that serve nothing anyway
+  unhealthyPodEvictionPolicy: AlwaysAllow
   selector:
     matchLabels:
       {{- include "almox.selector" (dict "ctx" . "component" "web") | nindent 6 }}

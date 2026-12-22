@@ -1,0 +1,93 @@
+{{- if .Values.backup.enabled }}
+{{- $fullname := include "almox.fullname" . -}}
+{{- $secret := include "almox.secretName" . -}}
+{{- $claim := required "backup.existingClaim é obrigatório com backup.enabled (PVC criado fora do chart)" .Values.backup.existingClaim -}}
+# Backup lógico do PostgreSQL: pg_dump no formato custom (comprimido, restaurável por tabela),
+# conferido com pg_restore --list antes de contar como sucesso, e rotação dos mais antigos.
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: {{ $fullname }}-backup
+  labels:
+    {{- include "almox.labels" . | nindent 4 }}
+    app.kubernetes.io/component: backup
+spec:
+  schedule: {{ .Values.backup.schedule | quote }}
+  {{- with .Values.backup.timeZone }}
+  timeZone: {{ . | quote }}
+  {{- end }}
+  # Nunca dois dumps ao mesmo tempo; um horário perdido há mais de 1 h não roda atrasado
+  concurrencyPolicy: Forbid
+  startingDeadlineSeconds: 3600
+  successfulJobsHistoryLimit: 3
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    metadata:
+      labels:
+        {{- include "almox.labels" . | nindent 8 }}
+        app.kubernetes.io/component: backup
+    spec:
+      backoffLimit: 2
+      activeDeadlineSeconds: 1800
+      ttlSecondsAfterFinished: 604800
+      template:
+        metadata:
+          labels:
+            {{- include "almox.labels" . | nindent 12 }}
+            app.kubernetes.io/component: backup
+        spec:
+          restartPolicy: Never
+          {{- include "almox.podDefaults" . | nindent 10 }}
+          securityContext:
+            # 70 = usuário postgres da imagem Alpine (o mesmo dono dos arquivos do volume)
+            {{- include "almox.podSecurityContext" 70 | nindent 12 }}
+          containers:
+            - name: pg-dump
+              image: {{ include "almox.image" (dict "name" "postgres" "image" .Values.postgres.image) }}
+              imagePullPolicy: {{ .Values.postgres.image.pullPolicy }}
+              env:
+                - name: PGHOST
+                  value: {{ $fullname }}-postgres
+                - name: PGPORT
+                  value: "5432"
+                - name: PGUSER
+                  value: {{ .Values.postgres.user | quote }}
+                - name: PGDATABASE
+                  value: {{ .Values.postgres.database | quote }}
+                - name: PGPASSWORD
+                  valueFrom:
+                    secretKeyRef: { name: {{ $secret }}, key: POSTGRES_PASSWORD }
+                - name: KEEP
+                  value: {{ .Values.backup.keep | quote }}
+              command:
+                - sh
+                - -c
+                - |
+                  set -eu
+                  arquivo="/backups/${PGDATABASE}-$(date -u +%Y%m%dT%H%M%SZ).dump"
+                  # Escreve num arquivo temporário: um dump pela metade nunca parece um backup válido
+                  pg_dump --format=custom --compress=6 --no-owner --file="$arquivo.parcial"
+                  pg_restore --list "$arquivo.parcial" > /dev/null
+                  mv "$arquivo.parcial" "$arquivo"
+                  tamanho="$(du -h "$arquivo" | cut -f1)"
+                  # Rotação: mantém os $KEEP dumps mais recentes
+                  ls -1t /backups/*.dump | tail -n +"$((KEEP + 1))" | xargs -r rm -f
+                  rm -f /backups/*.parcial
+                  echo "backup ok: $arquivo ($tamanho), $(ls -1 /backups/*.dump | wc -l) no volume"
+              resources:
+                {{- toYaml .Values.backup.resources | nindent 16 }}
+              securityContext:
+                {{- include "almox.containerSecurityContext" . | nindent 16 }}
+              volumeMounts:
+                - name: backups
+                  mountPath: /backups
+                - name: tmp
+                  mountPath: /tmp
+          volumes:
+            - name: backups
+              persistentVolumeClaim:
+                claimName: {{ $claim }}
+            - name: tmp
+              emptyDir:
+                sizeLimit: 64Mi
+{{- end }}

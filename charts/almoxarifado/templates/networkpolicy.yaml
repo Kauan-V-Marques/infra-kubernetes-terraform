@@ -38,7 +38,7 @@ spec:
         - port: http
 ---
 {{- end }}
-# Banco: só a API
+# Banco: só a API (e o job de backup, quando ligado)
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
@@ -55,6 +55,11 @@ spec:
         - podSelector:
             matchLabels:
               {{- include "almox.selector" (dict "ctx" . "component" "api") | nindent 14 }}
+        {{- if .Values.backup.enabled }}
+        - podSelector:
+            matchLabels:
+              {{- include "almox.selector" (dict "ctx" . "component" "backup") | nindent 14 }}
+        {{- end }}
       ports:
         - port: postgres
 {{- end }}

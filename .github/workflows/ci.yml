@@ -81,7 +81,7 @@ jobs:
       - name: helm test (de dentro do cluster)
         run: helm test almoxarifado -n almox --logs
 
-      - name: Teste de fumaça (de fora, pelo Gateway) e falhas provocadas
+      - name: Teste de fumaça (de fora, pelo Gateway), falhas provocadas, backup e restauração
         run: scripts/teste-fumaca.sh
 
       - name: Sem drift (um plan depois do apply não muda nada)
@@ -92,6 +92,8 @@ jobs:
         if: failure()
         run: |
           kubectl get nodes,pods,svc,pvc,hpa -A -o wide || true
+          kubectl -n almox get resourcequota,limitrange,cronjob,job,pdb -o wide || true
+          kubectl -n almox logs -l app.kubernetes.io/component=backup --tail=50 || true
           kubectl get gateway,httproute -A -o yaml || true
           kubectl get events -A --sort-by=.lastTimestamp | tail -80 || true
           kubectl -n almox describe pods | tail -200 || true

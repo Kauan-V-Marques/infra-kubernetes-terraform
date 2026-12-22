@@ -14,7 +14,7 @@ metadata:
     helm.sh/hook-delete-policy: before-hook-creation
 spec:
   restartPolicy: Never
-  automountServiceAccountToken: false
+  {{- include "almox.podDefaults" . | nindent 2 }}
   securityContext:
     # 100 = curl_user da imagem curlimages/curl
     {{- include "almox.podSecurityContext" 100 | nindent 4 }}
@@ -26,7 +26,8 @@ spec:
         - -c
         - |
           set -e
-          echo "API:"; curl -fsS http://{{ $fullname }}-api:3333/api/health; echo
+          echo "API:"; curl -fsS http://{{ $fullname }}-api:3333{{ .Values.api.probes.livenessPath }}; echo
+          echo "API pronta (com banco):"; curl -fsS http://{{ $fullname }}-api:3333{{ .Values.api.probes.readinessPath }}; echo
           echo "Front:"; curl -fsS http://{{ $fullname }}-web/ | grep -q '<div id="root">' && echo ok
           echo "Banco a partir de um pod que não é a API (precisa ser bloqueado):"
           set +e

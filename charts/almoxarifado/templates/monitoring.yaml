@@ -1,0 +1,115 @@
+{{- if .Values.monitoring.enabled }}
+{{- $fullname := include "almox.fullname" . -}}
+{{- $ns := .Release.Namespace -}}
+{{- $m := .Values.monitoring -}}
+# Alertas do almoxarifado para o Prometheus Operator.
+# (o nome dos serviços no Traefik inclui namespace e Service do backend, daí as regex abertas) Usam só métricas que o
+# kube-prometheus-stack já coleta (kube-state-metrics, kubelet e o Traefik do Gateway),
+# então a aplicação não precisa expor nada a mais.
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: {{ $fullname }}
+  labels:
+    {{- include "almox.labels" . | nindent 4 }}
+    {{- with $m.ruleLabels }}
+    {{- toYaml . | nindent 4 }}
+    {{- end }}
+spec:
+  groups:
+    - name: almoxarifado.disponibilidade
+      rules:
+        - alert: AlmoxApiSemReplicasProntas
+          expr: kube_deployment_status_replicas_available{namespace="{{ $ns }}", deployment="{{ $fullname }}-api"} == 0
+          for: 2m
+          labels: { severity: critical }
+          annotations:
+            summary: Nenhuma réplica da API pronta
+            description: "A API não tem pod Ready há 2 min. Com a readiness ligada ao banco, isso quase sempre é o PostgreSQL fora do ar: veja o pod {{ $fullname }}-postgres-0."
+        - alert: AlmoxApiReplicasIndisponiveis
+          expr: kube_deployment_status_replicas_available{namespace="{{ $ns }}", deployment="{{ $fullname }}-api"} < kube_deployment_spec_replicas{namespace="{{ $ns }}", deployment="{{ $fullname }}-api"}
+          for: 10m
+          labels: { severity: warning }
+          annotations:
+            summary: API com réplicas faltando
+            description: "Há 10 min a API tem menos réplicas prontas do que o desejado."
+        - alert: AlmoxPostgresFora
+          expr: kube_statefulset_status_replicas_ready{namespace="{{ $ns }}", statefulset="{{ $fullname }}-postgres"} < 1
+          for: 2m
+          labels: { severity: critical }
+          annotations:
+            summary: PostgreSQL fora do ar
+            description: "O StatefulSet {{ $fullname }}-postgres está sem réplica pronta há 2 min."
+        - alert: AlmoxPodsReiniciando
+          expr: increase(kube_pod_container_status_restarts_total{namespace="{{ $ns }}", pod=~"{{ $fullname }}-.*"}[15m]) > 2
+          labels: { severity: warning }
+          annotations:
+            summary: "Container reiniciando: {{ "{{ $labels.pod }}" }}/{{ "{{ $labels.container }}" }}"
+            description: "Mais de 2 reinícios em 15 min (OOMKilled ou liveness falhando)."
+        - alert: AlmoxHpaNoMaximo
+          expr: kube_horizontalpodautoscaler_status_current_replicas{namespace="{{ $ns }}", horizontalpodautoscaler="{{ $fullname }}-api"} >= kube_horizontalpodautoscaler_spec_max_replicas{namespace="{{ $ns }}", horizontalpodautoscaler="{{ $fullname }}-api"}
+          for: 15m
+          labels: { severity: warning }
+          annotations:
+            summary: API no máximo de réplicas do HPA
+            description: "O HPA está no limite há 15 min: aumente maxReplicas ou investigue a carga."
+    - name: almoxarifado.trafego
+      rules:
+        - alert: AlmoxTaxaDeErros
+          expr: |
+            sum(rate(traefik_service_requests_total{exported_service=~".*{{ $ns }}.*{{ $fullname }}.*", code=~"5.."}[5m]))
+              / clamp_min(sum(rate(traefik_service_requests_total{exported_service=~".*{{ $ns }}.*{{ $fullname }}.*"}[5m])), 1e-9)
+              * 100 > {{ $m.errorRatePercent }}
+          for: 5m
+          labels: { severity: critical }
+          annotations:
+            summary: "Mais de {{ $m.errorRatePercent }}% das requisições com erro 5xx"
+            description: "Medido no Gateway (Traefik) nos últimos 5 min."
+        - alert: AlmoxLatenciaAlta
+          expr: |
+            histogram_quantile(0.95, sum by (le) (rate(traefik_service_request_duration_seconds_bucket{exported_service=~".*{{ $ns }}.*{{ $fullname }}-api.*"}[5m])))
+              > {{ $m.latencyP95Seconds }}
+          for: 10m
+          labels: { severity: warning }
+          annotations:
+            summary: "p95 da API acima de {{ $m.latencyP95Seconds }} s"
+            description: "Latência medida no Gateway nos últimos 5 min."
+    - name: almoxarifado.dados
+      rules:
+        - alert: AlmoxVolumeQuaseCheio
+          expr: |
+            kubelet_volume_stats_available_bytes{namespace="{{ $ns }}"} / kubelet_volume_stats_capacity_bytes{namespace="{{ $ns }}"} < 0.15
+          for: 15m
+          labels: { severity: warning }
+          annotations:
+            summary: "Volume {{ "{{ $labels.persistentvolumeclaim }}" }} com menos de 15% livre"
+            description: "Aumente o PVC (tamanho_banco) ou reduza a retenção de backups."
+        {{- if .Values.backup.enabled }}
+        - alert: AlmoxBackupAtrasado
+          expr: |
+            time() - kube_cronjob_status_last_successful_time{namespace="{{ $ns }}", cronjob="{{ $fullname }}-backup"} > {{ mul $m.backupMaxAgeHours 3600 }}
+          for: 30m
+          labels: { severity: critical }
+          annotations:
+            summary: "Último backup bem-sucedido há mais de {{ $m.backupMaxAgeHours }} h"
+            description: "Veja os jobs com kubectl -n {{ $ns }} get jobs -l app.kubernetes.io/component=backup."
+        - alert: AlmoxBackupFalhou
+          expr: kube_job_status_failed{namespace="{{ $ns }}", job_name=~"{{ $fullname }}-backup-.*"} > 0
+          labels: { severity: warning }
+          annotations:
+            summary: "Job de backup falhou: {{ "{{ $labels.job_name }}" }}"
+            description: "kubectl -n {{ $ns }} logs job/{{ "{{ $labels.job_name }}" }}"
+        {{- end }}
+---
+# Painel do Grafana, carregado pelo sidecar de dashboards do kube-prometheus-stack
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ $fullname }}-painel
+  labels:
+    {{- include "almox.labels" . | nindent 4 }}
+    {{ $m.dashboardLabel }}: "1"
+data:
+  almoxarifado.json: |-
+    {{- .Files.Get "dashboards/almoxarifado.json" | replace "__NAMESPACE__" $ns | replace "__RELEASE__" $fullname | nindent 4 }}
+{{- end }}

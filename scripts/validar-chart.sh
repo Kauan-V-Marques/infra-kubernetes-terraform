@@ -15,12 +15,33 @@ helm lint "$CHART" --strict "${VALORES[@]}"
 
 rm -rf render && mkdir render
 helm template almoxarifado "$CHART" -n almox "${VALORES[@]}" > render/almoxarifado.yaml
-# CRDs (HTTPRoute) validadas pelo catálogo de schemas da comunidade
+# Everything optional switched on (backup CronJob, PrometheusRule, Grafana dashboard),
+# as Terraform deploys it, so kubeconform and Trivy also see those manifests
+helm template almoxarifado "$CHART" -n almox "${VALORES[@]}" \
+  --set backup.enabled=true --set backup.existingClaim=almoxarifado-backups \
+  --set monitoring.enabled=true > render/almoxarifado-completo.yaml
+# CRDs (HTTPRoute, PrometheusRule) validadas pelo catálogo de schemas da comunidade
 kubeconform -strict -summary -kubernetes-version "$VERSAO_K8S" \
   -schema-location default \
   -schema-location 'https://raw.githubusercontent.com/datreeio/CRDs-catalog/main/{{.Group}}/{{.ResourceKind}}_{{.ResourceAPIVersion}}.json' \
-  render/almoxarifado.yaml
+  render/almoxarifado.yaml render/almoxarifado-completo.yaml
 ok "manifests válidos para o Kubernetes $VERSAO_K8S"
+
+# The dashboard must be valid JSON once the release name is filled in (no PyYAML needed:
+# the JSON is the indented block after "almoxarifado.json: |-")
+python3 - render/almoxarifado-completo.yaml <<'PY'
+import json, sys
+lines = open(sys.argv[1], encoding="utf-8").read().splitlines()
+start = next(i for i, line in enumerate(lines) if line.strip() == "almoxarifado.json: |-") + 1
+block = []
+for line in lines[start:]:
+    if line.strip() and not line.startswith("    "):
+        break
+    block.append(line[4:])
+dash = json.loads("\n".join(block))
+assert dash["panels"] and "__RELEASE__" not in json.dumps(dash), "dashboard without panels or placeholders left"
+PY
+ok "Grafana dashboard is valid JSON"
 
 # The helm test Pod lives in templates/tests/: make sure .helmignore never drops it
 grep -q '^kind: Pod$' render/almoxarifado.yaml || falha "helm test Pod missing from the rendered chart"

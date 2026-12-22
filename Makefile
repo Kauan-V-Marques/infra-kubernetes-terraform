@@ -3,7 +3,7 @@ APP ?= ../almoxarifado-robotica
 TAG ?= $(shell git -C $(APP) rev-parse --short=12 HEAD)
 TF  := terraform -chdir=terraform
 
-.PHONY: tudo ferramentas validar cluster imagens deploy teste destruir
+.PHONY: tudo ferramentas validar cluster imagens deploy teste backup restaurar destruir
 
 tudo: cluster imagens deploy teste
 
@@ -33,6 +33,14 @@ deploy:
 teste:
 	helm test almoxarifado -n almox --logs
 	scripts/teste-fumaca.sh
+
+# Runs the backup CronJob right now and follows its log
+backup:
+	kubectl -n almox create job --from=cronjob/almoxarifado-backup backup-$$(date +%s) -o name | xargs -I{} sh -c 'kubectl -n almox wait --for=condition=complete {} --timeout=300s && kubectl -n almox logs {}'
+
+# Restores the newest dump into a separate database (almox_restaurado); see docs/operacao.md
+restaurar:
+	scripts/restaurar-backup.sh
 
 destruir:
 	kind delete cluster --name almox

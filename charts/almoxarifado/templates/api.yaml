@@ -27,7 +27,7 @@ spec:
         {{- include "almox.labels" . | nindent 8 }}
         app.kubernetes.io/component: api
     spec:
-      automountServiceAccountToken: false
+      {{- include "almox.podDefaults" . | nindent 6 }}
       securityContext:
         {{- include "almox.podSecurityContext" 1000 | nindent 8 }}
       topologySpreadConstraints:
@@ -80,15 +80,21 @@ spec:
               value: {{ .Values.api.seedDemo | quote }}
           # Migrations rodam na subida: o startupProbe dá esse tempo antes do liveness valer
           startupProbe:
-            httpGet: { path: /api/health, port: http }
+            httpGet: { path: {{ .Values.api.probes.livenessPath }}, port: http }
             periodSeconds: 2
             failureThreshold: 30
+          # Prontidão inclui o banco: sem PostgreSQL o pod sai da rotação (mas não reinicia)
           readinessProbe:
-            httpGet: { path: /api/health, port: http }
+            httpGet: { path: {{ .Values.api.probes.readinessPath }}, port: http }
             periodSeconds: 5
+            timeoutSeconds: 3
+            failureThreshold: 2
+            successThreshold: 1
+          # Vivacidade só olha o processo: reiniciar não resolve uma queda do banco
           livenessProbe:
-            httpGet: { path: /api/health, port: http }
+            httpGet: { path: {{ .Values.api.probes.livenessPath }}, port: http }
             periodSeconds: 10
+            timeoutSeconds: 3
             failureThreshold: 3
           # Dá tempo do Gateway tirar o pod da rotação antes do SIGTERM
           lifecycle:
@@ -131,6 +137,9 @@ metadata:
     app.kubernetes.io/component: api
 spec:
   minAvailable: 1
+  # Pods that are not Ready (e.g. the API while the database is down) may still be evicted,
+  # so a node drain is never blocked by pods that serve nothing anyway
+  unhealthyPodEvictionPolicy: AlwaysAllow
   selector:
     matchLabels:
       {{- include "almox.selector" (dict "ctx" . "component" "api") | nindent 6 }}
@@ -161,9 +170,32 @@ spec:
         target:
           type: Utilization
           averageUtilization: {{ .targetCPUUtilization }}
+    {{- if gt (int .targetMemoryUtilization) 0 }}
+    - type: Resource
+      resource:
+        name: memory
+        target:
+          type: Utilization
+          averageUtilization: {{ .targetMemoryUtilization }}
+    {{- end }}
+  # Sobe rápido num pico, desce devagar para não ficar oscilando
   behavior:
-    # Sobe rápido num pico, desce devagar para não ficar oscilando
+    scaleUp:
+      stabilizationWindowSeconds: {{ .behavior.scaleUpStabilizationSeconds }}
+      selectPolicy: Max
+      policies:
+        - type: Pods
+          value: {{ .behavior.scaleUpPods }}
+          periodSeconds: 30
+        - type: Percent
+          value: {{ .behavior.scaleUpPercent }}
+          periodSeconds: 30
     scaleDown:
-      stabilizationWindowSeconds: 300
+      stabilizationWindowSeconds: {{ .behavior.scaleDownStabilizationSeconds }}
+      selectPolicy: Min
+      policies:
+        - type: Pods
+          value: {{ .behavior.scaleDownPods }}
+          periodSeconds: 60
 {{- end }}
 {{- end }}

@@ -1,0 +1,124 @@
+suite: PostgreSQL backup CronJob
+templates:
+  - templates/backup.yaml
+release:
+  name: almoxarifado
+  namespace: almox
+set:
+  existingSecret: almoxarifado-segredos
+  api.image.tag: ci
+  web.image.tag: ci
+  backup.enabled: true
+  backup.existingClaim: almoxarifado-backups
+tests:
+  - it: renders nothing while backups are off
+    set:
+      backup.enabled: false
+    asserts:
+      - hasDocuments:
+          count: 0
+
+  - it: schedules a daily dump in the configured time zone, never two at once
+    asserts:
+      - isKind:
+          of: CronJob
+      - equal:
+          path: spec.schedule
+          value: "15 3 * * *"
+      - equal:
+          path: spec.timeZone
+          value: America/Sao_Paulo
+      - equal:
+          path: spec.concurrencyPolicy
+          value: Forbid
+      - equal:
+          path: spec.jobTemplate.spec.backoffLimit
+          value: 2
+
+  - it: dumps with the same postgres image and validates the file before keeping it
+    asserts:
+      - equal:
+          path: spec.jobTemplate.spec.template.spec.containers[0].image
+          value: postgres:18.6-alpine3.24
+      - matchRegex:
+          path: spec.jobTemplate.spec.template.spec.containers[0].command[2]
+          pattern: pg_dump --format=custom
+      - matchRegex:
+          path: spec.jobTemplate.spec.template.spec.containers[0].command[2]
+          pattern: pg_restore --list
+      - contains:
+          path: spec.jobTemplate.spec.template.spec.containers[0].env
+          content:
+            name: KEEP
+            value: "7"
+
+  - it: reads the password from the Secret and writes to the external PVC
+    asserts:
+      - contains:
+          path: spec.jobTemplate.spec.template.spec.containers[0].env
+          content:
+            name: PGPASSWORD
+            valueFrom:
+              secretKeyRef: { name: almoxarifado-segredos, key: POSTGRES_PASSWORD }
+      - contains:
+          path: spec.jobTemplate.spec.template.spec.volumes
+          content:
+            name: backups
+            persistentVolumeClaim:
+              claimName: almoxarifado-backups
+      - equal:
+          path: spec.jobTemplate.spec.template.metadata.labels["app.kubernetes.io/component"]
+          value: backup
+
+  - it: runs under the restricted Pod Security Standard
+    asserts:
+      - equal:
+          path: spec.jobTemplate.spec.template.spec.securityContext.runAsUser
+          value: 70
+      - equal:
+          path: spec.jobTemplate.spec.template.spec.securityContext.runAsNonRoot
+          value: true
+      - equal:
+          path: spec.jobTemplate.spec.template.spec.containers[0].securityContext.readOnlyRootFilesystem
+          value: true
+      - equal:
+          path: spec.jobTemplate.spec.template.spec.automountServiceAccountToken
+          value: false
+
+  - it: honours schedule and retention overrides
+    set:
+      backup.schedule: "0 */6 * * *"
+      backup.keep: 14
+      backup.timeZone: ""
+    asserts:
+      - equal:
+          path: spec.schedule
+          value: "0 */6 * * *"
+      - notExists:
+          path: spec.timeZone
+      - contains:
+          path: spec.jobTemplate.spec.template.spec.containers[0].env
+          content:
+            name: KEEP
+            value: "14"
+
+  - it: refuses to enable backups without a volume
+    set:
+      backup.existingClaim: ""
+    asserts:
+      - failedTemplate:
+          errorPattern: backup.existingClaim é obrigatório
+
+  - it: refuses an invalid cron expression
+    set:
+      backup.schedule: "todo dia"
+    asserts:
+      - failedTemplate:
+          errorPattern: /backup/schedule
+
+  - it: refuses a retention of zero
+    set:
+      backup.keep: 0
+    asserts:
+      - failedTemplate:
+          errorPattern: /backup/keep

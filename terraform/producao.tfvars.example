@@ -16,3 +16,13 @@ versao = "1.0.0"
 
 replicas      = { api_min = 3, api_max = 10, web = 3 }
 tamanho_banco = "20Gi"
+
+# Backup diário às 03:15 (horário de Brasília), 30 dumps num volume de 50Gi
+backup = { horario = "15 3 * * *", manter = 30, tamanho = "50Gi" }
+
+# Cota do namespace dimensionada para api_max = 10
+cota = { cpu_limits = "12", memoria_limits = "8Gi", pods = 30, armazenamento = "100Gi" }
+
+# Prometheus + Grafana + Alertmanager com alertas e painel da aplicação.
+# Fixe a versão exata do chart kube-prometheus-stack que foi testada no cluster:
+# monitoramento = { instalar = true, versao_chart = "<versão do chart>" }

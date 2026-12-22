@@ -8,3 +8,13 @@ Login de exemplo: capitao@almox.dev / robotica123
 Acompanhar:
   kubectl -n {{ .Release.Namespace }} get pods,svc,httproute,hpa,pdb
   helm test {{ .Release.Name }} -n {{ .Release.Namespace }}
+{{- if .Values.backup.enabled }}
+
+Backup diário ({{ .Values.backup.schedule }}, {{ .Values.backup.timeZone }}), últimos {{ .Values.backup.keep }} no PVC {{ .Values.backup.existingClaim }}:
+  kubectl -n {{ .Release.Namespace }} create job --from=cronjob/{{ include "almox.fullname" . }}-backup backup-agora
+  kubectl -n {{ .Release.Namespace }} logs -f job/backup-agora
+{{- end }}
+{{- if .Values.monitoring.enabled }}
+
+Alertas: PrometheusRule {{ include "almox.fullname" . }}; painel "Almoxarifado" no Grafana.
+{{- end }}

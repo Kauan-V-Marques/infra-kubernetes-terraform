@@ -30,6 +30,7 @@ c -D "$TMP/cabecalhos" -o "$TMP/index.html" "https://$HOST/inventario"
 grep -q '<div id="root">' "$TMP/index.html" && ok "rota do SPA cai no index.html" || falha "front não respondeu"
 grep -qi '^x-content-type-options: nosniff' "$TMP/cabecalhos" && ok "cabeçalhos de segurança do nginx" || falha "sem cabeçalhos de segurança"
 [ "$(c "https://$HOST/api/health" | jq -r .status)" = ok ] && ok "API responde em /api pelo mesmo endereço" || falha "API fora do ar"
+[ "$(c "https://$HOST/api/health/ready" | jq -r .database)" = ok ] && ok "readiness da API confirma o banco" || falha "API sem banco"
 
 secao "Autenticação"
 json -c "$TMP/cookies" -D "$TMP/login-cabecalhos" -d '{"email":"capitao@almox.dev","password":"robotica123"}' \
@@ -81,10 +82,25 @@ erros="$(grep -vc '^200$' "$TMP/status" || true)"
 [ "$erros" = 0 ] && ok "todas as réplicas trocadas, $total requisições e nenhuma falhou" \
   || falha "$erros de $total requisições falharam durante o rollout: $(sort "$TMP/status" | uniq -c | tr '\n' ' ')"
 
-secao "Banco reiniciando"
-kubectl -n "$NS" delete pod "$RELEASE-postgres-0" --wait=true > /dev/null
+secao "Banco fora do ar: readiness tira a API da rota, liveness não reinicia"
+API_PODS="app.kubernetes.io/instance=$RELEASE,app.kubernetes.io/component=api"
+kubectl -n "$NS" scale statefulset "$RELEASE-postgres" --replicas=0 > /dev/null
+kubectl -n "$NS" wait --for=delete "pod/$RELEASE-postgres-0" --timeout=180s > /dev/null 2>&1 || true
+kubectl -n "$NS" wait pods -l "$API_PODS" --for=condition=Ready=false --timeout=90s > /dev/null \
+  && ok "sem o banco, todos os pods da API saem de Ready (/api/health/ready)" || falha "pods da API continuaram Ready sem o banco"
+status="$(c -o /dev/null -w '%{http_code}' --max-time 10 "https://$HOST/api/components" || true)"
+# Sem nenhum pod Ready o Service fica sem endpoints: o Gateway responde 502/503 na hora,
+# em vez de entregar a requisição para uma API que só devolveria 500
+case "$status" in
+  502|503) ok "Gateway não encaminha para uma API sem banco (HTTP $status)" ;;
+  *) falha "esperava 502/503 com o banco fora, veio $status" ;;
+esac
+
+kubectl -n "$NS" scale statefulset "$RELEASE-postgres" --replicas=1 > /dev/null
+for _ in $(seq 60); do kubectl -n "$NS" get pod "$RELEASE-postgres-0" > /dev/null 2>&1 && break; sleep 2; done
 kubectl -n "$NS" wait --for=condition=Ready "pod/$RELEASE-postgres-0" --timeout=180s > /dev/null
-ok "StatefulSet recriou o pod do PostgreSQL"
+kubectl -n "$NS" wait pods -l "$API_PODS" --for=condition=Ready --timeout=120s > /dev/null \
+  && ok "banco de volta: a API volta para a rota sozinha" || falha "API não voltou a ficar Ready"
 
 encontrados=0
 for _ in $(seq 30); do
@@ -94,9 +110,34 @@ for _ in $(seq 30); do
 done
 [ "$encontrados" = 1 ] && ok "componente cadastrado antes continua lá (volume persistente)" || falha "dado perdido após reiniciar o banco"
 
-reinicios="$(kubectl -n "$NS" get pods -l "app.kubernetes.io/component=api" \
+reinicios="$(kubectl -n "$NS" get pods -l "$API_PODS" \
   -o jsonpath='{range .items[*]}{.status.containerStatuses[0].restartCount}{"\n"}{end}' | sort -n | tail -1)"
-[ "$reinicios" = 0 ] && ok "nenhum pod da API reiniciou com a queda do banco" || falha "a API reiniciou $reinicios vez(es)"
+[ "$reinicios" = 0 ] && ok "nenhum pod da API reiniciou com a queda do banco (liveness só olha o processo)" || falha "a API reiniciou $reinicios vez(es)"
+
+secao "Backup e restauração"
+kubectl -n "$NS" create job --from="cronjob/$RELEASE-backup" backup-fumaca > /dev/null
+kubectl -n "$NS" wait --for=condition=complete job/backup-fumaca --timeout=300s > /dev/null \
+  || falha "job de backup não terminou: $(kubectl -n "$NS" logs job/backup-fumaca --tail=20 2>&1)"
+linha="$(kubectl -n "$NS" logs job/backup-fumaca | grep '^backup ok:' || true)"
+[ -n "$linha" ] && ok "pg_dump conferido com pg_restore --list (${linha#backup ok: })" || falha "backup sem confirmação"
+
+scripts/restaurar-backup.sh > "$TMP/restauracao.log" 2>&1 || falha "restauração falhou: $(tail -20 "$TMP/restauracao.log")"
+restaurado="$(kubectl -n "$NS" exec "$RELEASE-postgres-0" -c postgres -- \
+  sh -c "psql -h 127.0.0.1 -U almox -d almox_restaurado -tAc \"select count(*) from components where sku = '$SKU'\"" | tr -d '[:space:]')"
+[ "$restaurado" = 1 ] && ok "dump restaurado num banco separado contém o componente $SKU" || falha "restauração sem o dado ($restaurado)"
+kubectl -n "$NS" exec "$RELEASE-postgres-0" -c postgres -- \
+  psql -h 127.0.0.1 -U almox -d postgres -qc 'DROP DATABASE almox_restaurado' > /dev/null
+
+secao "Cotas do namespace"
+usado="$(kubectl -n "$NS" get resourcequota "$RELEASE-cota" -o jsonpath='{.status.used.pods}/{.status.hard.pods} pods, {.status.used.limits\.cpu}/{.status.hard.limits\.cpu} CPU')"
+[ -n "$usado" ] && ok "ResourceQuota ativa: $usado" || falha "namespace sem ResourceQuota"
+if kubectl -n "$NS" run "fora-da-cota-$RANDOM" --restart=Never --image=busybox:1.37 --dry-run=server \
+     --overrides='{"spec":{"securityContext":{"runAsNonRoot":true,"runAsUser":1000,"seccompProfile":{"type":"RuntimeDefault"}},"containers":[{"name":"x","image":"busybox:1.37","resources":{"limits":{"cpu":"64","memory":"1Gi"}},"securityContext":{"allowPrivilegeEscalation":false,"capabilities":{"drop":["ALL"]}}}]}}' \
+     > "$TMP/cota.log" 2>&1; then
+  falha "um pod pedindo 64 CPUs foi aceito"
+else
+  grep -qiE 'exceeded quota|maximum cpu usage' "$TMP/cota.log" && ok "pod acima da cota/limite é recusado pela API do Kubernetes" || falha "recusado por outro motivo: $(cat "$TMP/cota.log")"
+fi
 
 secao "Isolamento de rede"
 # Um pod de outro namespace tenta falar direto com a API e com o banco

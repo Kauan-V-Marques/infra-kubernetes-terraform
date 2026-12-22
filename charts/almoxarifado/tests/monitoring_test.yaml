@@ -1,0 +1,96 @@
+suite: Monitoring (PrometheusRule and Grafana dashboard)
+templates:
+  - templates/monitoring.yaml
+release:
+  name: almoxarifado
+  namespace: almox
+set:
+  existingSecret: almoxarifado-segredos
+  api.image.tag: ci
+  web.image.tag: ci
+  monitoring.enabled: true
+tests:
+  - it: renders nothing without the Prometheus Operator
+    set:
+      monitoring.enabled: false
+    asserts:
+      - hasDocuments:
+          count: 0
+
+  - it: renders the alert rules and the dashboard
+    asserts:
+      - hasDocuments:
+          count: 2
+      - containsDocument:
+          kind: PrometheusRule
+          apiVersion: monitoring.coreos.com/v1
+          name: almoxarifado
+        documentIndex: 0
+      - containsDocument:
+          kind: ConfigMap
+          apiVersion: v1
+          name: almoxarifado-painel
+        documentIndex: 1
+
+  - it: alerts on the API, the database and traffic, scoped to the release
+    documentIndex: 0
+    asserts:
+      - equal:
+          path: spec.groups[0].rules[0].alert
+          value: AlmoxApiSemReplicasProntas
+      - matchRegex:
+          path: spec.groups[0].rules[0].expr
+          pattern: namespace="almox", deployment="almoxarifado-api"
+      - equal:
+          path: spec.groups[0].rules[2].alert
+          value: AlmoxPostgresFora
+      - matchRegex:
+          path: spec.groups[1].rules[0].expr
+          pattern: '> 5'
+      - matchRegex:
+          path: spec.groups[0].rules[3].annotations.summary
+          pattern: '\{\{ \$labels.pod \}\}'
+
+  - it: only alerts on stale backups when backups are on
+    documentIndex: 0
+    asserts:
+      - lengthEqual:
+          path: spec.groups[2].rules
+          count: 1
+
+  - it: adds backup alerts with the configured maximum age
+    set:
+      backup.enabled: true
+      backup.existingClaim: almoxarifado-backups
+      monitoring.backupMaxAgeHours: 30
+    documentIndex: 0
+    asserts:
+      - lengthEqual:
+          path: spec.groups[2].rules
+          count: 3
+      - matchRegex:
+          path: spec.groups[2].rules[1].expr
+          pattern: cronjob="almoxarifado-backup"\} > 108000
+
+  - it: lets the operator pick the rule up through extra labels
+    set:
+      monitoring.ruleLabels:
+        release: kube-prometheus-stack
+    documentIndex: 0
+    asserts:
+      - equal:
+          path: metadata.labels.release
+          value: kube-prometheus-stack
+
+  - it: labels the dashboard for the Grafana sidecar and fills in the release
+    documentIndex: 1
+    asserts:
+      - equal:
+          path: metadata.labels.grafana_dashboard
+          value: "1"
+      - matchRegex:
+          path: data["almoxarifado.json"]
+          pattern: deployment=\\"almoxarifado-api\\"
+      - notMatchRegex:
+          path: data["almoxarifado.json"]
+          pattern: __RELEASE__|__NAMESPACE__

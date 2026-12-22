@@ -48,3 +48,9 @@ variable "versao_metrics_server" {
   type        = string
   default     = "3.14.0"
 }
+
+variable "service_monitor" {
+  description = "Cria o ServiceMonitor das métricas do Traefik (precisa do Prometheus Operator)"
+  type        = bool
+  default     = false
+}

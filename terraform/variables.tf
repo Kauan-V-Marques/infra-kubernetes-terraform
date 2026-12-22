@@ -110,3 +110,84 @@ variable "tamanho_banco" {
     error_message = "tamanho_banco must be a Kubernetes quantity in Mi, Gi or Ti (e.g. 1Gi, 20Gi)."
   }
 }
+
+variable "backup" {
+  description = "Backup diário do PostgreSQL: horário (cron), fuso, quantos dumps manter e tamanho do volume"
+  type = object({
+    ativo   = optional(bool, true)
+    horario = optional(string, "15 3 * * *")
+    fuso    = optional(string, "America/Sao_Paulo")
+    manter  = optional(number, 7)
+    tamanho = optional(string, "2Gi")
+  })
+  default = {}
+
+  validation {
+    condition     = can(regex("^(\\S+\\s+){4}\\S+$", var.backup.horario))
+    error_message = "backup.horario must be a five-field cron expression (e.g. \"15 3 * * *\")."
+  }
+
+  validation {
+    condition     = var.backup.manter >= 1 && var.backup.manter <= 365 && floor(var.backup.manter) == var.backup.manter
+    error_message = "backup.manter must be a whole number between 1 and 365."
+  }
+
+  validation {
+    condition     = can(regex("^[1-9][0-9]*(Mi|Gi|Ti)$", var.backup.tamanho))
+    error_message = "backup.tamanho must be a Kubernetes quantity in Mi, Gi or Ti (e.g. 2Gi)."
+  }
+}
+
+variable "cota" {
+  description = "ResourceQuota do namespace da aplicação"
+  type = object({
+    cpu_requests     = optional(string, "2")
+    memoria_requests = optional(string, "2Gi")
+    cpu_limits       = optional(string, "8")
+    memoria_limits   = optional(string, "6Gi")
+    pods             = optional(number, 25)
+    volumes          = optional(number, 4)
+    armazenamento    = optional(string, "20Gi")
+  })
+  default = {}
+
+  validation {
+    condition = alltrue([
+      for q in [var.cota.cpu_requests, var.cota.cpu_limits] : can(regex("^([0-9]+(\\.[0-9]+)?|[0-9]+m)$", q))
+    ])
+    error_message = "cota CPU values must be cores (e.g. 2, 1.5) or millicores (e.g. 500m)."
+  }
+
+  validation {
+    condition = alltrue([
+      for q in [var.cota.memoria_requests, var.cota.memoria_limits, var.cota.armazenamento] : can(regex("^[1-9][0-9]*(Mi|Gi|Ti)$", q))
+    ])
+    error_message = "cota memory and storage must be quantities in Mi, Gi or Ti."
+  }
+
+  # Room for the HPA maximum plus one surge pod, the front, the database, a backup and the helm test
+  validation {
+    condition     = var.cota.pods >= var.replicas.api_max + var.replicas.web + 5
+    error_message = "cota.pods is too small for replicas.api_max + replicas.web plus surge, database, backup and test pods."
+  }
+
+  validation {
+    condition     = var.cota.volumes >= 2
+    error_message = "cota.volumes needs at least 2 (database and backups)."
+  }
+}
+
+variable "monitoramento" {
+  description = "Instala o kube-prometheus-stack (Prometheus, Alertmanager, Grafana) e liga alertas e painel da aplicação"
+  type = object({
+    instalar     = optional(bool, false)
+    versao_chart = optional(string)
+  })
+  default = {}
+
+  # The chart version is pinned by whoever turns it on: no implicit "latest"
+  validation {
+    condition     = !var.monitoramento.instalar || can(regex("^[0-9]+\\.[0-9]+\\.[0-9]+$", coalesce(var.monitoramento.versao_chart, "-")))
+    error_message = "monitoramento.versao_chart must be an exact chart version (e.g. 75.15.1) when monitoramento.instalar is true."
+  }
+}

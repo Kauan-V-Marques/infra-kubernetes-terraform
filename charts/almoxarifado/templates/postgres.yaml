@@ -24,7 +24,7 @@ spec:
         {{- include "almox.labels" $ | nindent 8 }}
         app.kubernetes.io/component: postgres
     spec:
-      automountServiceAccountToken: false
+      {{- include "almox.podDefaults" $ | nindent 6 }}
       # Desligamento limpo: o PostgreSQL termina o checkpoint antes do SIGKILL
       terminationGracePeriodSeconds: 60
       securityContext:

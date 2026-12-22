@@ -18,11 +18,27 @@ api:
   resources:
     requests: { cpu: 50m, memory: 96Mi }
     limits: { cpu: 500m, memory: 256Mi }
+  # Liveness only asks "is the process alive?" (restarting does not fix a database outage);
+  # readiness also checks the database, so a pod that cannot reach PostgreSQL leaves the
+  # Gateway rotation instead of answering 500s, and comes back by itself when it recovers.
+  probes:
+    livenessPath: /api/health
+    readinessPath: /api/health/ready
   autoscaling:
     enabled: true
     minReplicas: 2
     maxReplicas: 5
     targetCPUUtilization: 70
+    # 0 = memory is not a scaling signal (Node.js heaps grow and rarely shrink)
+    targetMemoryUtilization: 0
+    behavior:
+      # Up fast in a spike: whichever is larger, +100% or +2 pods every 30 s
+      scaleUpStabilizationSeconds: 0
+      scaleUpPods: 2
+      scaleUpPercent: 100
+      # Down slowly so a bursty load does not make it flap: -1 pod per minute after 5 min
+      scaleDownStabilizationSeconds: 300
+      scaleDownPods: 1
 
 web:
   image:
@@ -48,6 +64,32 @@ postgres:
   resources:
     requests: { cpu: 50m, memory: 128Mi }
     limits: { cpu: "1", memory: 512Mi }
+
+# Backup lógico diário do PostgreSQL (pg_dump -Fc) num volume separado do banco.
+# O volume é criado fora do chart (pelo Terraform) para sobreviver a um helm uninstall.
+backup:
+  enabled: false
+  existingClaim: ""
+  schedule: "15 3 * * *"
+  timeZone: America/Sao_Paulo
+  # Quantos dumps manter no volume (os mais antigos são apagados depois de um backup bem-sucedido)
+  keep: 7
+  resources:
+    requests: { cpu: 50m, memory: 64Mi }
+    limits: { cpu: 500m, memory: 256Mi }
+
+# Alertas (PrometheusRule) e painel do Grafana. Precisa das CRDs do Prometheus Operator
+# (kube-prometheus-stack); deixe desligado em clusters sem ele.
+monitoring:
+  enabled: false
+  # Label que o sidecar do Grafana procura para carregar painéis
+  dashboardLabel: grafana_dashboard
+  # Labels extras na PrometheusRule (ex.: release: kube-prometheus-stack)
+  ruleLabels: {}
+  # Limites dos alertas
+  backupMaxAgeHours: 26
+  errorRatePercent: 5
+  latencyP95Seconds: 1
 
 # Gateway API: as rotas se penduram num Gateway da plataforma (outro namespace)
 gateway:

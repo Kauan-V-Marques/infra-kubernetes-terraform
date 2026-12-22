@@ -113,3 +113,40 @@ run "same_node_port_for_http_and_https_is_rejected" {
 
   expect_failures = [var.node_ports]
 }
+
+run "traefik_metrics_service_monitor_only_with_the_operator" {
+  command = plan
+
+  module {
+    source = "./modules/plataforma"
+  }
+
+  variables {
+    hostnames        = ["almox.localhost"]
+    tls_autoassinado = true
+    service_monitor  = true
+  }
+
+  assert {
+    condition     = yamldecode(helm_release.traefik.values[0]).metrics.prometheus.serviceMonitor.enabled == true
+    error_message = "With the Prometheus Operator, Traefik must expose a ServiceMonitor"
+  }
+}
+
+run "no_service_monitor_by_default" {
+  command = plan
+
+  module {
+    source = "./modules/plataforma"
+  }
+
+  variables {
+    hostnames        = ["almox.localhost"]
+    tls_autoassinado = true
+  }
+
+  assert {
+    condition     = !contains(keys(yamldecode(helm_release.traefik.values[0])), "metrics")
+    error_message = "Without the operator the ServiceMonitor CRD does not exist"
+  }
+}

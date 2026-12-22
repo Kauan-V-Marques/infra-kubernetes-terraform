@@ -15,6 +15,16 @@ variables {
   gateway_name      = "publico"
   gateway_namespace = "gateway"
   label_acesso      = { "gateway.almox.dev/acesso" = "publico" }
+  backup            = { ativo = true, horario = "15 3 * * *", fuso = "America/Sao_Paulo", manter = 7, tamanho = "2Gi" }
+  cota = {
+    cpu_requests     = "2"
+    memoria_requests = "2Gi"
+    cpu_limits       = "8"
+    memoria_limits   = "6Gi"
+    pods             = 25
+    volumes          = 4
+    armazenamento    = "20Gi"
+  }
 }
 
 run "segredos_e_values_do_chart" {
@@ -66,5 +76,77 @@ run "namespace_restrito_e_liberado_no_gateway" {
   assert {
     condition     = kubernetes_namespace_v1.app.metadata[0].labels["gateway.almox.dev/acesso"] == "publico"
     error_message = "Sem o label de acesso o Gateway ignora as rotas da aplicação"
+  }
+}
+
+run "backup_em_volume_proprio_fora_do_release" {
+  command = plan
+
+  module {
+    source = "./modules/almoxarifado"
+  }
+
+  assert {
+    condition     = length(kubernetes_persistent_volume_claim_v1.backups) == 1 && kubernetes_persistent_volume_claim_v1.backups[0].spec[0].resources[0].requests["storage"] == "2Gi"
+    error_message = "Os dumps precisam de um PVC próprio, criado pelo Terraform"
+  }
+
+  assert {
+    condition     = kubernetes_persistent_volume_claim_v1.backups[0].wait_until_bound == false
+    error_message = "Com WaitForFirstConsumer o PVC só liga no primeiro job: esperar por ele travaria o apply"
+  }
+
+  assert {
+    condition = (
+      yamldecode(helm_release.app.values[0]).backup.enabled == true &&
+      yamldecode(helm_release.app.values[0]).backup.existingClaim == "almoxarifado-backups" &&
+      yamldecode(helm_release.app.values[0]).backup.keep == 7 &&
+      yamldecode(helm_release.app.values[0]).backup.timeZone == "America/Sao_Paulo"
+    )
+    error_message = "O chart deve receber o PVC, a retenção e o fuso do backup"
+  }
+}
+
+run "backup_desligado_nao_cria_volume" {
+  command = plan
+
+  module {
+    source = "./modules/almoxarifado"
+  }
+
+  variables {
+    backup = { ativo = false, horario = "15 3 * * *", fuso = "UTC", manter = 7, tamanho = "2Gi" }
+  }
+
+  assert {
+    condition     = length(kubernetes_persistent_volume_claim_v1.backups) == 0 && yamldecode(helm_release.app.values[0]).backup.enabled == false
+    error_message = "Sem backup, nada de PVC nem CronJob"
+  }
+}
+
+run "namespace_com_cota_e_limites_padrao" {
+  command = plan
+
+  module {
+    source = "./modules/almoxarifado"
+  }
+
+  assert {
+    condition = (
+      kubernetes_resource_quota_v1.app.spec[0].hard["limits.cpu"] == "8" &&
+      kubernetes_resource_quota_v1.app.spec[0].hard["pods"] == "25" &&
+      kubernetes_resource_quota_v1.app.spec[0].hard["services.loadbalancers"] == "0"
+    )
+    error_message = "A cota do namespace precisa limitar CPU, pods e proibir LoadBalancers"
+  }
+
+  assert {
+    condition     = kubernetes_limit_range_v1.app.spec[0].limit[0].default_request["memory"] == "64Mi"
+    error_message = "Containers sem resources recebem um padrão do LimitRange"
+  }
+
+  assert {
+    condition     = yamldecode(helm_release.app.values[0]).monitoring.enabled == false
+    error_message = "Sem Prometheus Operator o chart não pode criar PrometheusRule"
   }
 }

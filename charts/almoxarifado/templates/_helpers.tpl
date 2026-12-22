@@ -27,6 +27,19 @@ app.kubernetes.io/component: {{ .component }}
 {{- printf "%s:%s" .image.repository $tag -}}
 {{- end -}}
 
+{{/* Every pod runs as the release's own ServiceAccount (no API token mounted), never "default" */}}
+{{- define "almox.serviceAccountName" -}}
+{{- include "almox.fullname" . -}}
+{{- end -}}
+
+{{/* Pod-level settings shared by every workload */}}
+{{- define "almox.podDefaults" -}}
+serviceAccountName: {{ include "almox.serviceAccountName" . }}
+automountServiceAccountToken: false
+# No *_SERVICE_HOST/PORT variables for every Service in the namespace
+enableServiceLinks: false
+{{- end -}}
+
 {{- define "almox.secretName" -}}
 {{- required "existingSecret é obrigatório (Secret com POSTGRES_PASSWORD, DATABASE_URL e JWT_SECRET)" .Values.existingSecret -}}
 {{- end -}}
